@@ -41,12 +41,13 @@ dotnet run --project src/LiveLingo.Desktop
 LiveLingo/
 ├── src/
 │   ├── LiveLingo.Core/              # Pure C# — composer domain, inference, models
-│   │   ├── Drafting/ Dictation/     # The draft, dictation session, fidelity gate
-│   │   ├── Cleanup/ Translation/    # Sentence cleanup and translation schedulers over llama-server
-│   │   ├── Inference/ Cloud/        # llama-server host, local and opt-in cloud chat clients
-│   │   ├── Speech/Native/           # sherpa-onnx adapters (excluded from unit coverage)
+│   │   ├── Drafting/ Dictation/     # Draft state, dictation session, verbatim fidelity gate
+│   │   ├── Cleanup/ Translation/    # Multi-scenario streaming polish (FactAnchorGate) & translation schedulers
+│   │   ├── Inference/ LocalHost/    # llama-server host + shared local hosts (Bionic, LM Studio, Ollama, loopback)
+│   │   ├── Cloud/                   # Opt-in cloud routing and OpenAI-compatible clients
+│   │   ├── Speech/                  # sherpa-onnx native adapters, Qwen-Audio-3.1-ASR cloud speech, strategies
 │   │   ├── Transcription/           # WAV import and SRT export
-│   │   └── Models/                  # Catalog, download / install / cleanup collaborators
+│   │   └── Models/                  # Catalog, hardware-aware ModelAdvisor, download / cleanup collaborators
 │   │
 │   ├── LiveLingo.HfGguf/            # Hugging Face resolve URLs and the resumable downloader
 │   │
@@ -57,9 +58,11 @@ LiveLingo/
 │       ├── Platform/
 │       │   ├── Windows/             # Win32 hotkeys, SendInput text injection
 │       │   └── macOS/               # CGEventTap hotkeys, Cocoa text injection
-│       └── Services/                # Settings, localization, update service
+│       └── Services/                # Settings, preferences, model warmup, localization, update service
 │
-├── docs/superpowers/                # Design specs, plans, UX prototypes (see below)
+├── docs/
+│   ├── assets/                      # Official UI screenshots referenced by README.md and README.zh-CN.md
+│   └── superpowers/                 # Design specs, implementation plans, UX prototypes (v3–v6)
 ├── poc/                             # Validated POCs (sources only; corpora are not committed)
 ├── tests/
 │   ├── LiveLingo.Core.Tests/        # Unit tests for Core
@@ -72,6 +75,7 @@ LiveLingo/
 │   └── macos/                       # macOS packaging scripts
 │
 ├── .github/workflows/               # CI/CD (compile → test → pack → release)
+├── README.md / README.zh-CN.md      # English & Simplified Chinese user documentation
 ├── CHANGELOG.md                     # Release notes (Keep a Changelog format)
 └── test.runsettings                 # Code coverage configuration
 ```
@@ -138,7 +142,7 @@ Use `--Configuration Release` for release builds. On CI, configuration defaults 
 
 ### Obsolete model cleanup
 
-Settings lists model directories that are not in `ModelCatalog` (for example the 1.x Gemma, Marian and Qwen
+*Settings → Models & services → Local storage* lists model directories that are not in `ModelCatalog` (for example the 1.x Gemma, Marian and Qwen
 processors) with their total size, and removes them through `IModelManager.CleanObsoleteModelsAsync` only when the user
 presses *Remove old models*. Nothing is deleted silently (design spec, S7).
 
@@ -262,7 +266,7 @@ Installed applications update themselves from the GitHub releases of the reposit
   publish a release whose feed does not name a package that is in it.
 - The application checks at start and every `Update.CheckIntervalHours`, downloads a newer version in the background,
   and then offers *Restart to Update* in the tray menu; quitting also installs it. Pre-releases are not offered.
-  *Settings → Models → Updates* shows the version, the progress of a check or download, and the result; the tray's
+  *Settings → About & diagnostics* shows the version, the progress of a check or download, and the result; the tray's
   *Check for Updates* opens it and starts a check.
 - A release lists only what is needed: the installer (`.msi` / `.pkg`), the full package (the file the application
   downloads to update; it is not a library) and the feed. Velopack's `Setup.exe` and legacy `RELEASES` files are built
@@ -292,7 +296,7 @@ Only the installers, the update packages and the feeds are published — no sour
 - Tests for new logic (ViewModels, Core services)
 - No Avalonia references leaked into ViewModels
 - Coverage and mutation thresholds maintained
-- Follows the v3 prototype (`docs/superpowers/prototypes/livelingo-ux-v3/`): design tokens in `Web/Assets/styles/`, system font, light and dark themes
+- Follows the current UX design system (prototypes through `docs/superpowers/prototypes/livelingo-ux-v5/` and `docs/superpowers/prototypes/livelingo-ux-v6/`): design tokens in `Web/Assets/styles/`, system font, light and dark themes
 - UI changes keep the contract: state lives in C#; the page only draws a snapshot and sends closed-set intents
 
 ---

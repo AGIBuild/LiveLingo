@@ -1,6 +1,6 @@
 # Third-party notices
 
-LiveLingo 2.0 ships a small set of native libraries and downloads open models on the user's request. This file
+LiveLingo 2.x ships a small set of native libraries and downloads open models on the user's request. This file
 records what each component is, who owns it and under which license it is used. Licenses were read from the upstream
 repositories and model cards on 2026-10-31; re-check them when a pinned revision changes (the pins live in
 `src/LiveLingo.Core/Models/ModelCatalog.cs`, which also shows each model's license in the download banner data).
