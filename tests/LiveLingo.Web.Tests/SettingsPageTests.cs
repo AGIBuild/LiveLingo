@@ -208,7 +208,7 @@ public sealed class SettingsPageTests(BrowserFixture browsers)
         await using var page = await browsers.OpenSettingsAsync(engine, "settings-cloud-invalid");
 
         Assert.Equal(S("cloud.invalid"), (await page.Page.Locator(".err[role=alert]").InnerTextAsync()).Trim());
-        Assert.False(await page.Page.Locator("#model-cloud-translate-main").IsCheckedAsync());
+        Assert.False(await page.Page.Locator("#model-cloud-translate-main-m").IsCheckedAsync());
     }
 
     [Theory]
@@ -383,7 +383,7 @@ public sealed class SettingsPageTests(BrowserFixture browsers)
 
         await page.PushAsync("settings-consent", s => s["models"]!["consent"] = null);
 
-        Assert.Equal("model-cloud-clean-main", await page.Page.EvaluateAsync<string>("document.activeElement.id"));
+        Assert.Equal("model-cloud-clean-main-m", await page.Page.EvaluateAsync<string>("document.activeElement.id"));
     }
 
     // --- acting -----------------------------------------------------------------------------------------------------
@@ -581,14 +581,14 @@ public sealed class SettingsPageTests(BrowserFixture browsers)
         await page.PushAsync("settings-endpoint-switch", s => s["models"]!["consent"] = null);
         await page.ClearIntentsAsync();
 
-        Assert.True(await page.Page.Locator("#model-cloud-translate-main").IsCheckedAsync());
-        Assert.False(await page.Page.Locator("#model-cloud-translate-other").IsCheckedAsync());
+        Assert.True(await page.Page.Locator("#model-cloud-translate-main-m").IsCheckedAsync());
+        Assert.False(await page.Page.Locator("#model-cloud-translate-other-o").IsCheckedAsync());
         Assert.Equal(1, await page.Page.Locator("#stage-translator input[type=radio]:checked").CountAsync());
 
         // Selecting another cloud endpoint asks the host (never checks the radio on its own).
-        await page.Page.Locator("#model-cloud-use-translate-other").ClickAsync();
-        Assert.Equal(new SelectCloudModelIntent(CloudStep.Translate, "other") { V = 1 }, await page.LastIntentAsync<SelectCloudModelIntent>());
-        Assert.False(await page.Page.Locator("#model-cloud-translate-other").IsCheckedAsync());
+        await page.Page.Locator("#model-cloud-translate-other-o").ClickAsync();
+        Assert.Equal(new SelectCloudModelIntent(CloudStep.Translate, "other", "o") { V = 1 }, await page.LastIntentAsync<SelectCloudModelIntent>());
+        Assert.False(await page.Page.Locator("#model-cloud-translate-other-o").IsCheckedAsync());
 
         // Switching back to local can be done either from the active cloud card ("Switch to local") or by switching to the Local source tab and clicking an installed model.
         await page.Page.Locator("#model-cloud-local-translate-main").ClickAsync();
@@ -649,6 +649,7 @@ public sealed class SettingsPageTests(BrowserFixture browsers)
     public async Task SubmittingTheForm_SendsWhatWasTyped_OnceWithTheKey(string engine)
     {
         await using var page = await browsers.OpenSettingsAsync(engine, "settings-endpoint-add");
+        await page.Page.Locator("#ep-provider-custom").ClickAsync();
 
         await page.Page.Locator("#ep-name").FillAsync("Contoso");
         await page.Page.Locator("#ep-url").FillAsync("https://contoso.example/v1");
@@ -671,7 +672,7 @@ public sealed class SettingsPageTests(BrowserFixture browsers)
         Assert.Equal(S("cloud.form.edit"), (await page.Page.GetByRole(AriaRole.Dialog).Locator("h2").InnerTextAsync()).Trim());
         Assert.Equal("Main", await page.Page.Locator("#ep-name").InputValueAsync());
         Assert.Equal("https://api.example.com/v1", await page.Page.Locator("#ep-url").InputValueAsync());
-        Assert.Equal("m", await page.Page.Locator("#ep-model").InputValueAsync());
+        Assert.Equal(0, await page.Page.Locator("#ep-model").CountAsync());
         Assert.Equal("", await page.Page.Locator("#ep-key").InputValueAsync());
         Assert.Equal(S("cloud.keyStored"), await page.Page.Locator("#ep-key").GetAttributeAsync("placeholder"));
         Assert.Equal(S("cloud.form.save"), (await page.Page.Locator("#ep-save").InnerTextAsync()).Trim());
@@ -682,6 +683,7 @@ public sealed class SettingsPageTests(BrowserFixture browsers)
     public async Task ARefusedForm_ShowsWhy_KeepsWhatWasTyped_AndFocusesTheField(string engine)
     {
         await using var page = await browsers.OpenSettingsAsync(engine, "settings-endpoint-add");
+        await page.Page.Locator("#ep-provider-custom").ClickAsync();
         await page.Page.Locator("#ep-name").FillAsync("Contoso");
         await page.Page.Locator("#ep-url").FillAsync("http://contoso.example/v1");
         await page.Page.Locator("#ep-key").FillAsync("sk-typed");
@@ -703,7 +705,7 @@ public sealed class SettingsPageTests(BrowserFixture browsers)
         await using var page = await browsers.OpenSettingsAsync(engine, "settings-endpoint-add");
 
         var visited = new List<string>();
-        for (var i = 0; i < 7; i++)
+        for (var i = 0; i < 9; i++)
         {
             await page.Page.Keyboard.PressAsync("Tab");
             Assert.True(await page.Page.EvaluateAsync<bool>("!!document.activeElement.closest('[role=dialog]')"));
@@ -711,7 +713,9 @@ public sealed class SettingsPageTests(BrowserFixture browsers)
         }
 
         // The close button has no id; after the last control the focus wraps to the first field.
-        Assert.Equal(["ep-cancel", "ep-key", "ep-model", "ep-name", "ep-save", "ep-url"], visited.Where(id => id != "").Distinct().Order());
+        Assert.Equal(
+            ["ep-cancel", "ep-key", "ep-name", "ep-provider-bailian", "ep-provider-custom", "ep-region", "ep-save"],
+            visited.Where(id => id != "").Distinct().Order());
     }
 
     [Theory]
@@ -734,31 +738,176 @@ public sealed class SettingsPageTests(BrowserFixture browsers)
 
     [Theory]
     [MemberData(nameof(Engines))]
-    public async Task SpeechStage_OffersQwenAudioPreset_AndAsksExplicitAudioUploadConsent(string engine)
+    public async Task SpeechStage_AddsABailianConnectionByRegion_WithoutTypingAnAddressOrAModel_AndAsksExplicitAudioUploadConsent(string engine)
     {
         await using var page = await browsers.OpenSettingsAsync(engine, "settings-speech-endpoint-add");
 
-        Assert.Equal(1, await page.Page.Locator("#ep-preset-qwen-asr").CountAsync());
-        await page.Page.Locator("#ep-preset-qwen-asr").ClickAsync();
-        Assert.Equal("Qwen-Audio-3.1-ASR", await page.Page.Locator("#ep-name").InputValueAsync());
-        Assert.Equal("https://dashscope.aliyuncs.com/api/v1", await page.Page.Locator("#ep-url").InputValueAsync());
-        Assert.Equal("qwen-audio-3.1-asr-flash-message", await page.Page.Locator("#ep-model").InputValueAsync());
-        Assert.Equal("ep-key", await page.Page.EvaluateAsync<string>("document.activeElement.id"));
+        Assert.Equal("true", await page.Page.Locator("#ep-provider-bailian").GetAttributeAsync("aria-pressed"));
+        Assert.Equal(0, await page.Page.Locator("#ep-url").CountAsync());
+        Assert.Equal(0, await page.Page.Locator("#ep-model").CountAsync());
 
+        await page.Page.Locator("#ep-name").FillAsync("百炼");
         await page.Page.Locator("#ep-key").FillAsync("sk-dashscope");
         await page.Page.Locator("#ep-save").ClickAsync();
         Assert.Equal(
-            new SaveEndpointIntent(
-                "Qwen-Audio-3.1-ASR",
-                "https://dashscope.aliyuncs.com/api/v1",
-                "qwen-audio-3.1-asr-flash-message",
-                "sk-dashscope") { V = 1 },
+            new SaveEndpointIntent("百炼", "https://dashscope.aliyuncs.com/compatible-mode/v1", "", "sk-dashscope") { V = 1 },
             await page.LastIntentAsync<SaveEndpointIntent>());
 
         await page.PushAsync("settings-speech-consent");
         var dialog = page.Page.GetByRole(AriaRole.Dialog);
         Assert.Equal(S("consent.speech"), (await dialog.Locator("h2").InnerTextAsync()).Trim());
         Assert.Contains("麦克风语音", await dialog.InnerTextAsync());
+    }
+
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public async Task TheForm_ChecksTheKeyWhenItLosesFocusAndWhenTheRegionChanges_NeverWhileTyping(string engine)
+    {
+        await using var page = await browsers.OpenSettingsAsync(engine, "settings-bailian-form");
+        await page.ClearIntentsAsync();
+
+        await page.Page.Locator("#ep-key").PressSequentiallyAsync("sk-typed");
+        Assert.Equal(0, await page.CountAsync<CheckEndpointFormIntent>());
+
+        await page.Page.Locator("#ep-key").BlurAsync();
+        Assert.Equal(
+            new CheckEndpointFormIntent("https://dashscope.aliyuncs.com/compatible-mode/v1", "sk-typed") { V = 1 },
+            await page.LastIntentAsync<CheckEndpointFormIntent>());
+
+        await page.Page.Locator("#ep-region").SelectOptionAsync("singapore");
+        Assert.Equal(
+            new CheckEndpointFormIntent("https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "sk-typed") { V = 1 },
+            await page.LastIntentAsync<CheckEndpointFormIntent>());
+        Assert.Equal(2, await page.CountAsync<CheckEndpointFormIntent>());
+        Assert.Contains("已验证", await page.Page.Locator("#ep-check").InnerTextAsync());
+    }
+
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public async Task EditingAWorkspaceDomainConnection_KeepsItsAddress_UntilTheRegionIsChanged(string engine)
+    {
+        await using var page = await browsers.OpenSettingsAsync(engine, "settings-bailian-edit");
+        const string workspace = "https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
+        await page.ClearIntentsAsync();
+
+        Assert.Contains("ws-demo.cn-beijing.maas.aliyuncs.com", await page.Page.Locator("#ep-host").InnerTextAsync());
+        Assert.Equal("cn-beijing", await page.Page.Locator("#ep-region").InputValueAsync());
+
+        await page.Page.Locator("#ep-key").FillAsync("sk-new");
+        await page.Page.Locator("#ep-key").BlurAsync();
+        Assert.Equal(new CheckEndpointFormIntent(workspace, "sk-new") { V = 1 }, await page.LastIntentAsync<CheckEndpointFormIntent>());
+
+        await page.Page.Locator("#ep-save").ClickAsync();
+        Assert.Equal(workspace, (await page.LastIntentAsync<SaveEndpointIntent>()).BaseUrl);
+
+        await page.Page.Locator("#ep-region").SelectOptionAsync("singapore");
+        Assert.Equal(
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            (await page.LastIntentAsync<CheckEndpointFormIntent>()).BaseUrl);
+    }
+
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public async Task TheForm_SwitchesToACustomService_WhichHasNoCheckAndNeedsAnAddressAndAModel(string engine)
+    {
+        await using var page = await browsers.OpenSettingsAsync(engine, "settings-endpoint-add");
+        await page.ClearIntentsAsync();
+
+        await page.Page.Locator("#ep-provider-custom").ClickAsync();
+        await page.Page.Locator("#ep-url").FillAsync("https://api.contoso.example/v1");
+        await page.Page.Locator("#ep-model").FillAsync("gpt-4.1-mini");
+        await page.Page.Locator("#ep-key").FillAsync("sk-custom");
+        await page.Page.Locator("#ep-key").BlurAsync();
+
+        Assert.Equal(0, await page.CountAsync<CheckEndpointFormIntent>());
+        await page.Page.Locator("#ep-save").ClickAsync();
+        Assert.Equal(
+            new SaveEndpointIntent("", "https://api.contoso.example/v1", "gpt-4.1-mini", "sk-custom") { V = 1 },
+            await page.LastIntentAsync<SaveEndpointIntent>());
+    }
+
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public async Task ACheckedBailianConnection_ShowsItsStatus_RecommendationsFirst_AndTheRestFolded(string engine)
+    {
+        await using var page = await browsers.OpenSettingsAsync(engine, "settings-bailian");
+        var card = page.Page.Locator("#model-cloud-card-clean-bl");
+
+        Assert.Contains("已验证", await card.Locator("#cloud-check-bl").InnerTextAsync());
+        Assert.Equal("status", await card.Locator("#cloud-check-bl").GetAttributeAsync("role"));
+        Assert.Contains("ok", await card.Locator("#cloud-check-bl").GetAttributeAsync("class"));
+
+        var shown = card.Locator(".cmodel-list").First;
+        Assert.Contains("qwen3.8-flash", await shown.InnerTextAsync());
+        Assert.Contains("推荐", await card.Locator("#model-cloud-row-clean-bl-qwen3\\.8-flash").InnerTextAsync());
+        Assert.True(await page.Page.Locator("#model-cloud-clean-bl-qwen3\\.8-flash").IsCheckedAsync());
+        Assert.DoesNotContain("qwen4-max", await shown.InnerTextAsync());
+        Assert.Contains("qwen-turbo", await shown.InnerTextAsync());
+
+        var others = card.Locator("details.cmodel-others");
+        Assert.False(await others.EvaluateAsync<bool>("d => d.open"));
+        Assert.Contains("qwen4-max", await others.TextContentAsync());
+        Assert.Contains("qwen3.8-max-0902", await others.TextContentAsync());
+        Assert.Equal(0, await page.Page.Locator("[id*='filetrans']").CountAsync());
+    }
+
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public async Task OpeningTheCloudList_AsksTheHostToCheck_AndPickingAModelSendsItsName(string engine)
+    {
+        await using var page = await browsers.OpenSettingsAsync(engine, "settings-bailian");
+        Assert.Equal(new CheckEndpointsIntent(null) { V = 1 }, (await page.IntentsAsync()).OfType<CheckEndpointsIntent>().First());
+        await page.ClearIntentsAsync();
+
+        await page.Page.Locator("#model-cloud-card-clean-bl details.cmodel-others summary").ClickAsync();
+        await page.Page.Locator("#model-cloud-clean-bl-qwen4-max").ClickAsync();
+
+        Assert.Equal(new SelectCloudModelIntent(CloudStep.Clean, "bl", "qwen4-max") { V = 1 }, await page.LastIntentAsync<SelectCloudModelIntent>());
+        Assert.False(await page.Page.Locator("#model-cloud-clean-bl-qwen4-max").IsCheckedAsync());
+    }
+
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public async Task TheConnectionCard_RechecksAddsAndRemovesModels_AndLinksToTheConsoleForTheQuota(string engine)
+    {
+        await using var page = await browsers.OpenSettingsAsync(engine, "settings-bailian");
+        await page.ClearIntentsAsync();
+
+        await page.Page.Locator("#cloud-recheck-bl").ClickAsync();
+        Assert.Equal(new CheckEndpointsIntent("bl") { V = 1 }, await page.LastIntentAsync<CheckEndpointsIntent>());
+
+        await page.Page.Locator("#cloud-add-model-clean-bl").FillAsync("qwen-plus");
+        await page.Page.Locator("#cloud-add-model-submit-clean-bl").ClickAsync();
+        Assert.Equal(new AddCloudModelIntent(CloudStep.Clean, "bl", "qwen-plus") { V = 1 }, await page.LastIntentAsync<AddCloudModelIntent>());
+
+        await page.Page.Locator("#model-cloud-remove-clean-bl-qwen-turbo").ClickAsync();
+        Assert.Equal(new RemoveCloudModelIntent("bl", "qwen-turbo") { V = 1 }, await page.LastIntentAsync<RemoveCloudModelIntent>());
+
+        await page.Page.Locator("#cloud-console-bl").ClickAsync();
+        Assert.Equal(new OpenCloudConsoleIntent("cn-beijing") { V = 1 }, await page.LastIntentAsync<OpenCloudConsoleIntent>());
+    }
+
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public async Task ARefusedKey_IsShownAsAProblem_AndKeepsTheRecheckAtHand(string engine)
+    {
+        await using var page = await browsers.OpenSettingsAsync(engine, "settings-bailian-unauthorized");
+
+        Assert.Contains("bad", await page.Page.Locator("#cloud-check-bl").GetAttributeAsync("class"));
+        Assert.False(await page.Page.Locator("#cloud-recheck-bl").IsDisabledAsync());
+        Assert.Equal(0, await page.Page.Locator("#model-cloud-card-clean-bl details.cmodel-others").CountAsync());
+    }
+
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public async Task SpeechOffersItsPinnedModel_RecommendedAndOnlyWhatTheAppCanSpeakTo(string engine)
+    {
+        await using var page = await browsers.OpenSettingsAsync(engine, "settings-bailian-speech");
+        var row = page.Page.Locator("#model-cloud-row-speech-bl-qwen-audio-3\\.1-asr-flash-message");
+
+        Assert.Contains("推荐", await row.InnerTextAsync());
+        Assert.True(await page.Page.Locator("#model-cloud-speech-bl-qwen-audio-3\\.1-asr-flash-message").IsCheckedAsync());
+        Assert.Equal(0, await page.Page.Locator("[id*='filetrans']").CountAsync());
     }
 
     // --- the hotkey -------------------------------------------------------------------------------------------------

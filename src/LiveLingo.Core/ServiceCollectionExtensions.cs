@@ -90,6 +90,7 @@ public static class ServiceCollectionExtensions
 
         // Everything stays on the machine unless the host registers routes (after this call) that send a role to the cloud.
         services.AddSingleton<ICloudRoutes, LocalOnlyRoutes>();
+        services.AddSingleton<ICloudModelProbe>(_ => new BailianModelProbe(CloudHttp));
         services.AddSingleton<ILocalHostRoutes, NoLocalHostRoutes>();
         services.AddSingleton<ILocalHostProvider>(_ => new LmStudioFamilyProvider(LocalHostHttp));
         services.AddSingleton<ILocalHostProvider>(_ => new OllamaHostProvider(LocalHostHttp));
@@ -115,7 +116,8 @@ public static class ServiceCollectionExtensions
             CloudHttp,
             sp.GetRequiredService<ModelUsage>(),
             sp.GetRequiredService<ILocalHostRoutes>(),
-            sp.GetRequiredService<LocalHostRegistry>()));
+            sp.GetRequiredService<LocalHostRegistry>(),
+            sp.GetRequiredService<ILogger<RoutedChatClient>>()));
         services.AddSingleton<ITextCleaner>(sp =>
             new LlmTextCleaner(sp.GetRequiredKeyedService<IChatCompletionClient>(InferenceRole.Cleaner)));
         services.AddSingleton<IDictationPolisher>(sp =>
@@ -131,7 +133,8 @@ public static class ServiceCollectionExtensions
             CloudHttp,
             sp.GetRequiredService<ModelUsage>(),
             sp.GetRequiredService<ILocalHostRoutes>(),
-            sp.GetRequiredService<LocalHostRegistry>())));
+            sp.GetRequiredService<LocalHostRegistry>(),
+            sp.GetRequiredService<ILogger<RoutedChatClient>>())));
 
         return services;
     }

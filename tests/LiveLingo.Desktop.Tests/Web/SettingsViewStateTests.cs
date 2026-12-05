@@ -195,7 +195,7 @@ public sealed class SettingsViewStateTests
         Assert.Equal(new EndpointForm(null, null), add.Models.Form);
         Assert.Equal(new EndpointForm("main", null), edit.Models.Form);
         Assert.Equal(new EndpointForm(null, EndpointError.UrlInvalid), error.Models.Form);
-        Assert.Equal(new ConsentModalState(CloudStep.Translate, "other", "Other", "other.example.com", "Main"), switching.Models.Consent);
+        Assert.Equal(new ConsentModalState(CloudStep.Translate, "other", "Other", "other.example.com", "o", "Main"), switching.Models.Consent);
         Assert.Equal("main", delete.Models.DeleteConfirm?.Id);
         Assert.Contains("云端翻译", delete.Models.DeleteConfirm?.AffectedSteps);
 
@@ -212,7 +212,7 @@ public sealed class SettingsViewStateTests
         var consent = await SettingsScenarios.All["settings-consent"]();
         var cloud = await SettingsScenarios.All["settings-cloud"]();
 
-        Assert.Equal(new ConsentModalState(CloudStep.Clean, "main", "Main", "api.example.com", null), consent.Models.Consent);
+        Assert.Equal(new ConsentModalState(CloudStep.Clean, "main", "Main", "api.example.com", "m", null), consent.Models.Consent);
         Assert.False(consent.Models.Stages.Single(g => g.Stage == "cleaner").CloudRouted);
         Assert.Null(cloud.Models.Consent);
         Assert.True(cloud.Models.Stages.Single(g => g.Stage == "translator").CloudRouted);
@@ -276,7 +276,7 @@ public sealed class SettingsViewStateTests
             ["about", "general", "models", "options", "rev", "section", "voice"],
             document.RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal(
-            ["consent", "deleteConfirm", "downloads", "form", "hardware", "hotHost", "localHostRefreshing", "navBadge", "stages", "storage", "tab"],
+            ["cloudRegions", "consent", "deleteConfirm", "downloads", "form", "formCheck", "hardware", "hotHost", "localHostRefreshing", "modelAddError", "navBadge", "stages", "storage", "tab"],
             document.RootElement.GetProperty("models").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
     }
 

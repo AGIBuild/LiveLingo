@@ -15,10 +15,10 @@ public sealed class SettingsCloudRoutes(ISettingsService settings, ISecretStore 
     public async Task<CloudRoute?> GetAsync(InferenceRole role, CancellationToken ct)
     {
         var cloud = settings.Current.Cloud;
-        var endpointId = role switch
+        var (endpointId, model) = role switch
         {
-            InferenceRole.Translator => cloud.TranslatorEndpointId,
-            InferenceRole.Cleaner => cloud.CleanerEndpointId,
+            InferenceRole.Translator => (cloud.TranslatorEndpointId, cloud.TranslatorModel),
+            InferenceRole.Cleaner => (cloud.CleanerEndpointId, cloud.CleanerModel),
             _ => throw new ArgumentOutOfRangeException(nameof(role))
         };
         if (string.IsNullOrEmpty(endpointId))
@@ -30,7 +30,7 @@ public sealed class SettingsCloudRoutes(ISettingsService settings, ISecretStore 
         var key = await secrets.GetSecretAsync(endpoint.SecretId, ct).ConfigureAwait(false);
         try
         {
-            return CloudRoute.Create(endpoint.BaseUrl, endpoint.Model, key ?? "", endpoint.Name);
+            return CloudRoute.Create(BailianRegions.RouteBaseUrl(endpoint.BaseUrl), model, key ?? "", endpoint.Name);
         }
         catch (ArgumentException ex)
         {
@@ -51,7 +51,7 @@ public sealed class SettingsCloudRoutes(ISettingsService settings, ISecretStore 
         var key = await secrets.GetSecretAsync(endpoint.SecretId, ct).ConfigureAwait(false);
         try
         {
-            return SpeechCloudRoute.Create(endpoint.BaseUrl, endpoint.Model, key ?? "", endpoint.Name);
+            return SpeechCloudRoute.Create(BailianRegions.RouteBaseUrl(endpoint.BaseUrl), cloud.SpeechModel, key ?? "", endpoint.Name);
         }
         catch (ArgumentException ex)
         {

@@ -1,3 +1,4 @@
+using LiveLingo.Core.Cloud;
 using LiveLingo.Desktop.Services.Update;
 using LiveLingo.Desktop.Settings;
 using Microsoft.Extensions.Logging;
@@ -61,7 +62,12 @@ internal sealed class SettingsIntents : IIntentHandler
                 if (removeCorrection.Index < _vm.Corrections.Count)
                     _vm.RemoveCorrectionCommand.Execute(_vm.Corrections[removeCorrection.Index]);
                 break;
-            case SelectCloudModelIntent selectCloud: _vm.SelectCloudEndpoint(selectCloud.Step, selectCloud.EndpointId); break;
+            case SelectCloudModelIntent selectCloud: _vm.SelectCloudModel(selectCloud.Step, selectCloud.EndpointId, selectCloud.Model); break;
+            case AddCloudModelIntent addModel: _vm.AddCloudModel(addModel.Step, addModel.EndpointId, addModel.Model); break;
+            case RemoveCloudModelIntent removeModel: _vm.RemoveCloudModel(removeModel.EndpointId, removeModel.Model); break;
+            case CheckEndpointFormIntent checkForm: Run(() => _vm.CheckFormAsync(checkForm.BaseUrl, checkForm.ApiKey)); break;
+            case CheckEndpointsIntent check: Run(() => _vm.CheckEndpointsAsync(check.Id)); break;
+            case OpenCloudConsoleIntent openConsole: _openUrl(BailianRegions.ById(openConsole.RegionId)!.ConsoleUrl); break;
             case UseLocalStageIntent useLocal: _vm.SwitchStageToLocal(useLocal.Step); break;
             case DisableAllCloudIntent: _vm.DisableAllCloud(); break;
             case ConsentIntent consent: _vm.AnswerConsent(consent.Allow); break;

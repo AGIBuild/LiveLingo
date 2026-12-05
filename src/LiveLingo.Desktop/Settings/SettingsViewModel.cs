@@ -27,17 +27,47 @@ public enum CloudStep
 }
 
 /// <summary>One saved cloud endpoint as the page shows it; the API key is never part of it, only whether one is stored.</summary>
+/// <param name="RegionId">The Bailian region the address belongs to; null for every other service (no model list, models are typed in).</param>
 public sealed record EndpointEntry(
     string Id,
     string Name,
     string BaseUrl,
-    string Model,
+    IReadOnlyList<string> ManualModels,
+    string? RegionId,
     bool HasKey,
     bool Usable,
     bool UsedForTranslate,
     bool UsedForClean,
     bool UsedForSpeech = false,
     bool SpeechUsable = false);
+
+public enum EndpointCheckState
+{
+    Unchecked,
+    Checking,
+    Ok,
+
+    /// <summary>The key was refused; a key belongs to one region, so the region may be the wrong one.</summary>
+    Unauthorized,
+
+    Unreachable,
+    Failed
+}
+
+/// <summary>What the last connection check of an endpoint found; only kept while the window is open.</summary>
+public sealed record EndpointCheck(EndpointCheckState State, IReadOnlyList<ProviderModel> Models, int Total)
+{
+    public static EndpointCheck Of(EndpointCheckState state) => new(state, [], 0);
+}
+
+/// <summary>Why a hand-typed model name was not added.</summary>
+public enum CloudModelError
+{
+    Empty,
+
+    /// <summary>A speech name the app has no protocol for (a file-transcription model, say).</summary>
+    SpeechUnsupported
+}
 
 /// <summary>Why the add or edit form was not accepted; the page shows the reason beside the field.</summary>
 public enum EndpointError
@@ -65,7 +95,7 @@ public enum PresetFormError
 public sealed record PresetForm(string? Id, PresetFormError? Error);
 
 /// <summary>A stage routing request to a cloud endpoint waiting for the user's explicit privacy consent.</summary>
-public sealed record PendingCloudConsent(CloudStep Step, string EndpointId, string? PreviousEndpointId);
+public sealed record PendingCloudConsent(CloudStep Step, string EndpointId, string Model, string? PreviousEndpointId);
 
 /// <summary>
 /// The settings page of the prototype: there is no save button, every change is applied at once. A value that is not
@@ -85,6 +115,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly RecentDrafts _recent;
     private readonly IMicrophone _microphone;
     private readonly ComposerPreferences _preferences;
+    private readonly ICloudModelProbe? _probe;
+    private readonly CancellationTokenSource _closed = new();
     private readonly bool _ownsCoordinator;
     private IReadOnlyList<string> _legacyIds = [];
     private bool _loading = true;
@@ -98,8 +130,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         IMicrophone microphone,
         ComposerPreferences preferences,
         ModelSelectionCoordinator? modelCoordinator = null,
-        LocalHostCoordinator? localHostCoordinator = null)
+        LocalHostCoordinator? localHostCoordinator = null,
+        ICloudModelProbe? probe = null)
     {
+        _probe = probe;
         _settings = settings;
         _secrets = secrets;
         _models = models;
@@ -136,6 +170,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _speechEndpointId = current.Cloud.SpeechEndpointId;
         _translatorEndpointId = current.Cloud.TranslatorEndpointId;
         _cleanerEndpointId = current.Cloud.CleanerEndpointId;
+        _speechModel = current.Cloud.SpeechModel;
+        _translatorModel = current.Cloud.TranslatorModel;
+        _cleanerModel = current.Cloud.CleanerModel;
         _endpoints = EntriesOf(current.Cloud);
         var (parsedTerms, parsedCorrections) = ParseGlossaryEntries(current.Composer.Glossary);
         Terms = new ObservableCollection<TermEntry>(parsedTerms);
@@ -471,6 +508,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(CloudClean), nameof(CleanerEndpoint))]
     private string _cleanerEndpointId;
 
+    /// <summary>The model each stage runs on its cloud endpoint; meaningless while the stage is local.</summary>
+    [ObservableProperty] private string _speechModel;
+
+    [ObservableProperty] private string _translatorModel;
+
+    [ObservableProperty] private string _cleanerModel;
+
     public bool CloudSpeech => !string.IsNullOrEmpty(SpeechEndpointId);
 
     public bool CloudTranslate => !string.IsNullOrEmpty(TranslatorEndpointId);
@@ -726,6 +770,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _closed.Cancel();
         ModelCoordinator.Changed -= OnModelsChanged;
         if (LocalHostCoordinator is not null)
             LocalHostCoordinator.Changed -= OnModelsChanged;
@@ -920,42 +965,66 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     /// <summary>The cloud selection the user asked for and has not consented to yet; the page shows its consent dialog meanwhile.</summary>
     [ObservableProperty] private PendingCloudConsent? _pendingConsent;
 
-    /// <summary>
-    /// Selecting a cloud endpoint for a stage always asks for explicit privacy consent naming that endpoint and host
-    /// (<see cref="AnswerConsent"/>), and refuses incomplete or keyless endpoints.
-    /// </summary>
-    public void SelectCloudEndpoint(CloudStep step, string endpointId)
+    private string StageEndpointId(CloudStep step) => step switch
     {
-        if (Endpoints.FirstOrDefault(item => item.Id == endpointId) is not { } endpoint)
+        CloudStep.Speech => SpeechEndpointId,
+        CloudStep.Translate => TranslatorEndpointId,
+        _ => CleanerEndpointId
+    };
+
+    private string StageModel(CloudStep step) => step switch
+    {
+        CloudStep.Speech => SpeechModel,
+        CloudStep.Translate => TranslatorModel,
+        _ => CleanerModel
+    };
+
+    private static ModelStage StageOf(CloudStep step) => step switch
+    {
+        CloudStep.Speech => ModelStage.Speech,
+        CloudStep.Translate => ModelStage.Translator,
+        _ => ModelStage.Cleaner
+    };
+
+    /// <summary>The models <paramref name="step"/> may pick on <paramref name="endpoint"/>: the provider's list (when checked), the app's own speech table, and the names typed in.</summary>
+    public IReadOnlyList<CloudModelChoice> CloudModels(CloudStep step, EndpointEntry endpoint) =>
+        CloudModelAdvisor.Choices(
+            StageOf(step),
+            endpoint.RegionId is not null,
+            EndpointChecks.TryGetValue(endpoint.Id, out var check) ? check.Models : null,
+            endpoint.ManualModels);
+
+    /// <summary>
+    /// Selecting a model of a cloud endpoint for a stage asks for explicit privacy consent naming that endpoint, host and
+    /// model (<see cref="AnswerConsent"/>), and refuses incomplete or keyless endpoints and models it does not offer. A
+    /// stage that already runs on this endpoint only changes its model: the text goes to the same service it consented to.
+    /// </summary>
+    public void SelectCloudModel(CloudStep step, string endpointId, string model)
+    {
+        ModelAddError = null;
+        if (Endpoints.FirstOrDefault(item => item.Id == endpointId) is not { } endpoint
+            || !(step == CloudStep.Speech ? endpoint.SpeechUsable : endpoint.Usable)
+            || CloudModels(step, endpoint).All(choice => choice.Id != model))
         {
             CloudInvalid = true;
             return;
         }
 
-        var currentId = step switch
-        {
-            CloudStep.Speech => SpeechEndpointId,
-            CloudStep.Translate => TranslatorEndpointId,
-            _ => CleanerEndpointId
-        };
-        if (string.Equals(currentId, endpointId, StringComparison.Ordinal))
+        var currentId = StageEndpointId(step);
+        if (currentId == endpointId && StageModel(step) == model)
         {
             CloudInvalid = false;
             return;
         }
 
-        var usable = step == CloudStep.Speech ? endpoint.SpeechUsable : endpoint.Usable;
-        if (!usable)
+        CloudInvalid = false;
+        if (currentId == endpointId)
         {
-            CloudInvalid = true;
+            TryApplyCloudModel(step, endpointId, model);
             return;
         }
 
-        CloudInvalid = false;
-        PendingConsent = new PendingCloudConsent(
-            step,
-            endpointId,
-            currentId.Length > 0 ? currentId : null);
+        PendingConsent = new PendingCloudConsent(step, endpointId, model, currentId.Length > 0 ? currentId : null);
     }
 
     public void AnswerConsent(bool allow)
@@ -965,14 +1034,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
         PendingConsent = null;
         if (allow)
-            TryApplyCloudEndpoint(consent.Step, consent.EndpointId);
+            TryApplyCloudModel(consent.Step, consent.EndpointId, consent.Model);
     }
 
-    /// <summary>Binds <paramref name="step"/> to <paramref name="endpointId"/> after explicit consent; refused when unusable.</summary>
-    public bool TryApplyCloudEndpoint(CloudStep step, string endpointId)
+    /// <summary>Binds <paramref name="step"/> to <paramref name="modelName"/> of <paramref name="endpointId"/> after explicit consent; refused when unusable.</summary>
+    public bool TryApplyCloudModel(CloudStep step, string endpointId, string modelName)
     {
         if (Endpoints.FirstOrDefault(item => item.Id == endpointId) is not { } endpoint
-            || !(step == CloudStep.Speech ? endpoint.SpeechUsable : endpoint.Usable))
+            || !(step == CloudStep.Speech ? endpoint.SpeechUsable : endpoint.Usable)
+            || CloudModels(step, endpoint).All(choice => choice.Id != modelName))
         {
             CloudInvalid = true;
             return false;
@@ -990,14 +1060,17 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             case CloudStep.Speech:
                 model.Cloud.SpeechEndpointId = endpointId;
+                model.Cloud.SpeechModel = modelName;
                 model.LocalHost.Speech.Clear();
                 break;
             case CloudStep.Translate:
                 model.Cloud.TranslatorEndpointId = endpointId;
+                model.Cloud.TranslatorModel = modelName;
                 model.LocalHost.Translator.Clear();
                 break;
             default:
                 model.Cloud.CleanerEndpointId = endpointId;
+                model.Cloud.CleanerModel = modelName;
                 model.LocalHost.Cleaner.Clear();
                 break;
         }
@@ -1042,10 +1115,140 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public void OpenEndpointForm(string? id)
     {
         if (id is null || Endpoints.Any(endpoint => endpoint.Id == id))
+        {
+            FormCheck = EndpointCheck.Of(EndpointCheckState.Unchecked);
             Form = new EndpointForm(id, null);
+        }
     }
 
     public void CloseEndpointForm() => Form = null;
+
+    /// <summary>What checking the key typed into the open form found; the form shows it beside the key.</summary>
+    [ObservableProperty] private EndpointCheck _formCheck = EndpointCheck.Of(EndpointCheckState.Unchecked);
+
+    /// <summary>The last connection check of each Bailian endpoint; checks run when asked for, never in the background.</summary>
+    [ObservableProperty] private IReadOnlyDictionary<string, EndpointCheck> _endpointChecks = new Dictionary<string, EndpointCheck>();
+
+    /// <summary>Why the last hand-typed model name was refused; cleared by the next cloud action.</summary>
+    [ObservableProperty] private CloudModelError? _modelAddError;
+
+    /// <summary>
+    /// Checks the address and key typed into the open form (the key is not saved yet; an empty key means the stored one of
+    /// the endpoint being edited). Only Bailian addresses are checked: the key is never sent anywhere else.
+    /// </summary>
+    public async Task CheckFormAsync(string baseUrl, string apiKey)
+    {
+        if (_probe is null || Form is not { } form || BailianRegions.Of(baseUrl.Trim()) is null)
+            return;
+
+        apiKey = apiKey.Trim();
+        if (apiKey.Length == 0 && form.Id is { } editing)
+            apiKey = await StoredKeyAsync(editing).ConfigureAwait(true);
+        if (apiKey.Length == 0)
+            return;
+
+        FormCheck = EndpointCheck.Of(EndpointCheckState.Checking);
+        var check = await ProbeAsync(baseUrl.Trim(), apiKey).ConfigureAwait(true);
+        if (ReferenceEquals(Form, form))
+            FormCheck = check;
+    }
+
+    /// <summary>
+    /// Checks one endpoint again, or (<paramref name="id"/> null) every Bailian endpoint with a key that was not checked since
+    /// the window opened; the page asks when the user opens the cloud list.
+    /// </summary>
+    public async Task CheckEndpointsAsync(string? id)
+    {
+        var targets = Endpoints.Where(endpoint => endpoint.RegionId is not null && endpoint.HasKey
+            && (id is null ? !EndpointChecks.ContainsKey(endpoint.Id) : endpoint.Id == id)).ToList();
+        await Task.WhenAll(targets.Select(async endpoint =>
+        {
+            SetCheck(endpoint.Id, EndpointCheck.Of(EndpointCheckState.Checking));
+            var key = await StoredKeyAsync(endpoint.Id).ConfigureAwait(true);
+            SetCheck(endpoint.Id, await ProbeAsync(endpoint.BaseUrl, key).ConfigureAwait(true));
+        })).ConfigureAwait(true);
+    }
+
+    private async Task<string> StoredKeyAsync(string endpointId)
+    {
+        var secretId = _settings.CloneCurrent().Cloud.Endpoints.FirstOrDefault(item => item.Id == endpointId)?.SecretId;
+        return secretId is null ? "" : await _secrets.GetSecretAsync(secretId).ConfigureAwait(true) ?? "";
+    }
+
+    private async Task<EndpointCheck> ProbeAsync(string baseUrl, string apiKey)
+    {
+        if (_probe is null)
+            return EndpointCheck.Of(EndpointCheckState.Unchecked);
+
+        var result = await _probe.ProbeAsync(baseUrl, apiKey, _closed.Token).ConfigureAwait(true);
+        return new EndpointCheck(
+            result.Status switch
+            {
+                CloudProbeStatus.Ok => EndpointCheckState.Ok,
+                CloudProbeStatus.Unauthorized => EndpointCheckState.Unauthorized,
+                CloudProbeStatus.Unreachable => EndpointCheckState.Unreachable,
+                _ => EndpointCheckState.Failed
+            },
+            result.Models,
+            result.Total);
+    }
+
+    private void SetCheck(string endpointId, EndpointCheck? check)
+    {
+        var next = EndpointChecks.ToDictionary(pair => pair.Key, pair => pair.Value);
+        if (check is null)
+            next.Remove(endpointId);
+        else
+            next[endpointId] = check;
+        EndpointChecks = next;
+    }
+
+    /// <summary>
+    /// Adds a model name the provider's list lacks to an endpoint. The app's own table decides which speech names can be
+    /// spoken to, so a name that would fall through to a protocol Bailian does not offer is refused.
+    /// </summary>
+    public void AddCloudModel(CloudStep step, string endpointId, string model)
+    {
+        CloudInvalid = false;
+        model = model.Trim();
+        if (Endpoints.FirstOrDefault(item => item.Id == endpointId) is not { } endpoint)
+            return;
+        if (model.Length == 0)
+        {
+            ModelAddError = CloudModelError.Empty;
+            return;
+        }
+        if (step == CloudStep.Speech && endpoint.RegionId is not null && !SpeechCloudRoute.IsBailianSpeechModel(model))
+        {
+            ModelAddError = CloudModelError.SpeechUnsupported;
+            return;
+        }
+
+        ModelAddError = null;
+        if (CloudModels(step, endpoint).Any(choice => string.Equals(choice.Id, model, StringComparison.OrdinalIgnoreCase)))
+            return;
+
+        Mutate(cloud => cloud.Endpoints.First(item => item.Id == endpointId).ManualModels.Add(model));
+    }
+
+    /// <summary>Forgets a hand-typed name; a stage that ran on it goes back to its local model.</summary>
+    public void RemoveCloudModel(string endpointId, string model)
+    {
+        ModelAddError = null;
+        Mutate(cloud =>
+        {
+            if (cloud.Endpoints.FirstOrDefault(item => item.Id == endpointId) is not { } endpoint
+                || endpoint.ManualModels.RemoveAll(name => name == model) == 0)
+                return;
+
+            if (cloud.SpeechEndpointId == endpointId && cloud.SpeechModel == model)
+                cloud.SpeechEndpointId = "";
+            if (cloud.TranslatorEndpointId == endpointId && cloud.TranslatorModel == model)
+                cloud.TranslatorEndpointId = "";
+            if (cloud.CleanerEndpointId == endpointId && cloud.CleanerModel == model)
+                cloud.CleanerEndpointId = "";
+        });
+    }
 
     /// <summary>
     /// Saves the open form. A rejected value keeps the form open with the reason; for an existing endpoint an empty key
@@ -1100,19 +1303,17 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 if (cloud.CleanerEndpointId == id)
                     cloud.CleanerEndpointId = "";
             }
-            else if (!IsConfigured(baseUrl, model, hasKey: true))
-            {
-                if (cloud.TranslatorEndpointId == id)
-                    cloud.TranslatorEndpointId = "";
-                if (cloud.CleanerEndpointId == id)
-                    cloud.CleanerEndpointId = "";
-            }
 
             endpoint.Name = name;
             endpoint.BaseUrl = baseUrl;
-            endpoint.Model = model;
+            if (model.Length > 0 && !endpoint.ManualModels.Contains(model, StringComparer.OrdinalIgnoreCase))
+                endpoint.ManualModels.Add(model);
         });
         Form = null;
+
+        // The key or the region may have changed: what was checked before no longer says anything.
+        SetCheck(id, null);
+        await CheckEndpointsAsync(id).ConfigureAwait(true);
     }
 
     private EndpointError? ValidateEndpoint(EndpointEntry? existing, string name, string baseUrl, string model, string apiKey)
@@ -1123,7 +1324,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             return EndpointError.NameTaken;
         if (!IsUsableUrl(baseUrl))
             return EndpointError.UrlInvalid;
-        if (model.Length == 0)
+        // A Bailian endpoint reads its models from the provider; any other service needs at least one name typed in.
+        if (model.Length == 0 && BailianRegions.Of(baseUrl) is null && existing?.ManualModels.Count is null or 0)
             return EndpointError.ModelMissing;
         return apiKey.Length == 0 && existing?.HasKey != true ? EndpointError.KeyMissing : null;
     }
@@ -1147,6 +1349,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         var secretId = _settings.CloneCurrent().Cloud.Endpoints.First(item => item.Id == endpoint.Id).SecretId;
         await _secrets.DeleteSecretAsync(secretId).ConfigureAwait(true);
         _keyed.Remove(endpoint.Id);
+        SetCheck(endpoint.Id, null);
         Mutate(cloud =>
         {
             if (cloud.SpeechEndpointId == deleteId)
@@ -1174,6 +1377,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         SpeechEndpointId = cloud.SpeechEndpointId;
         TranslatorEndpointId = cloud.TranslatorEndpointId;
         CleanerEndpointId = cloud.CleanerEndpointId;
+        SpeechModel = cloud.SpeechModel;
+        TranslatorModel = cloud.TranslatorModel;
+        CleanerModel = cloud.CleanerModel;
         Endpoints = EntriesOf(cloud);
     }
 
@@ -1186,13 +1392,14 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 endpoint.Id,
                 endpoint.Name,
                 endpoint.BaseUrl,
-                endpoint.Model,
+                [.. endpoint.ManualModels],
+                BailianRegions.Of(endpoint.BaseUrl)?.Id,
                 hasKey,
-                IsConfigured(endpoint.BaseUrl, endpoint.Model, hasKey),
+                IsConfigured(endpoint.BaseUrl, hasKey),
                 endpoint.Id == cloud.TranslatorEndpointId,
                 endpoint.Id == cloud.CleanerEndpointId,
                 endpoint.Id == cloud.SpeechEndpointId,
-                IsSpeechConfigured(endpoint.BaseUrl, endpoint.Model, hasKey));
+                IsSpeechConfigured(endpoint.BaseUrl, hasKey));
         })
     ];
 
@@ -1210,11 +1417,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>The key is checked for presence only; a stored key is validated when it is used.</summary>
-    private static bool IsConfigured(string baseUrl, string model, bool hasKey)
+    private static bool IsConfigured(string baseUrl, bool hasKey)
     {
         try
         {
-            CloudRoute.Create(baseUrl, model, hasKey ? "key" : "");
+            CloudRoute.Create(baseUrl, "model", hasKey ? "key" : "");
             return true;
         }
         catch (ArgumentException)
@@ -1223,11 +1430,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static bool IsSpeechConfigured(string baseUrl, string model, bool hasKey)
+    private static bool IsSpeechConfigured(string baseUrl, bool hasKey)
     {
         try
         {
-            SpeechCloudRoute.Create(baseUrl, model, hasKey ? "key" : "");
+            SpeechCloudRoute.Create(baseUrl, "model", hasKey ? "key" : "");
             return true;
         }
         catch (ArgumentException)

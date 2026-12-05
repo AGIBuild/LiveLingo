@@ -136,6 +136,19 @@ public sealed record SpeechCloudRoute
         return nativePolish;
     }
 
+    /// <summary>
+    /// Whether the app can speak to this Bailian model for live dictation. The provider's list also holds file-transcription
+    /// models (<c>*-filetrans</c>, <c>fun-asr</c>) that resolve to no protocol here and would otherwise fall through to
+    /// the OpenAI transcription route, which Bailian does not offer.
+    /// </summary>
+    public static bool IsBailianSpeechModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model) || model.Contains("filetrans", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var (_, _, protocol, _, _, _) = ResolveModel(new Uri(DefaultBailianBaseUrl), model.Trim(), forceWebSocket: false);
+        return protocol != SpeechCloudProtocol.OpenAiTranscriptions;
+    }
+
     private static (string WireModel, string DisplayModel, SpeechCloudProtocol Protocol, bool NativePolish, bool ContextUpdate, bool TieredHotwords)
         ResolveModel(Uri uri, string rawModel, bool forceWebSocket)
     {

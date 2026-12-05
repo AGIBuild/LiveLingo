@@ -104,7 +104,8 @@ public class JsonSettingsServiceTests : IDisposable
 
         var endpoint = Assert.Single(svc.Current.Cloud.Endpoints);
         Assert.Equal("https://api.example.com/v1", endpoint.BaseUrl);
-        Assert.Equal("gpt-deploy", endpoint.Model);
+        Assert.Equal(["gpt-deploy"], endpoint.ManualModels);
+        Assert.Equal("gpt-deploy", svc.Current.Cloud.TranslatorModel);
         Assert.Equal(CloudSettings.LegacyApiKeySecretId, endpoint.SecretId);
         Assert.Equal(endpoint.Id, svc.Current.Cloud.TranslatorEndpointId);
         Assert.Equal("", svc.Current.Cloud.CleanerEndpointId);

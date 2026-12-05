@@ -425,11 +425,12 @@
     });
 
     // Platform toggle
-    document.querySelectorAll("[data-platform]").forEach(btn => {
+    // Buttons only: <html> itself carries data-platform, and matching it re-rendered everything on every click.
+    document.querySelectorAll("button[data-platform]").forEach(btn => {
       btn.addEventListener("click", () => {
         const p = btn.dataset.platform;
         document.documentElement.dataset.platform = p;
-        document.querySelectorAll("[data-platform]").forEach(b => b.setAttribute("aria-checked", String(b === btn)));
+        document.querySelectorAll("button[data-platform]").forEach(b => b.setAttribute("aria-checked", String(b === btn)));
         api.state.platform = p;
         api.renderAll();
       });

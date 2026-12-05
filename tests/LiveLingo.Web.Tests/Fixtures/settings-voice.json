@@ -559,7 +559,35 @@
     "deleteConfirm": null,
     "consent": null,
     "hotHost": null,
-    "localHostRefreshing": false
+    "localHostRefreshing": false,
+    "cloudRegions": [
+      {
+        "id": "cn-beijing",
+        "label": "华北2（北京）",
+        "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "domestic": true
+      },
+      {
+        "id": "singapore",
+        "label": "新加坡",
+        "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "domestic": false
+      },
+      {
+        "id": "cn-hongkong",
+        "label": "中国香港",
+        "baseUrl": "https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1",
+        "domestic": false
+      },
+      {
+        "id": "us-virginia",
+        "label": "美国（弗吉尼亚）",
+        "baseUrl": "https://dashscope-us.aliyuncs.com/compatible-mode/v1",
+        "domestic": false
+      }
+    ],
+    "formCheck": null,
+    "modelAddError": null
   },
   "about": {
     "version": "2.0.0",

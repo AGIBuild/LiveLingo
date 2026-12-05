@@ -1,4 +1,5 @@
 using System.Globalization;
+using LiveLingo.Core.Cloud;
 using LiveLingo.Core.Inference;
 using LiveLingo.Core.LocalHost;
 using LiveLingo.Core.Models;
@@ -92,6 +93,7 @@ internal sealed record ConsentModalState(
     string EndpointId,
     string EndpointName,
     string Host,
+    string Model,
     string? PreviousEndpointName);
 
 internal sealed record DeleteEndpointModalState(
@@ -153,17 +155,35 @@ internal sealed record ModelOptionState(
     bool CanDelete,
     string? DeleteActionLabel);
 
-/// <summary>One saved cloud endpoint shown in a text stage's radio list; never exposes the stored API key.</summary>
+/// <summary>One model of a cloud endpoint a stage can pick; <paramref name="Meta"/> is the price, context and date line the provider's list gave.</summary>
+internal sealed record CloudModelItemState(
+    string Id,
+    bool Recommended,
+    bool Snapshot,
+    bool Listed,
+    bool Manual,
+    bool Active,
+    string? Meta);
+
+/// <summary>The outcome of a connection check as the page draws it: a closed <paramref name="State"/> and the sentence to show.</summary>
+internal sealed record CloudCheckState(string State, string Text);
+
+internal sealed record CloudRegionState(string Id, string Label, string BaseUrl, bool Domestic);
+
+/// <summary>One saved cloud endpoint shown in a stage's list; never exposes the stored API key.</summary>
+/// <param name="RegionId">The Bailian region, or null for a custom service (no check, no provider list).</param>
 internal sealed record StageCloudOptionState(
     string Id,
     string Name,
     string Url,
     string Host,
-    string Model,
     bool HasKey,
     bool Usable,
     bool Active,
-    string? PeerBadge);
+    string? PeerBadge,
+    string? RegionId,
+    CloudCheckState Check,
+    IReadOnlyList<CloudModelItemState> Models);
 
 internal sealed record HotHostBannerState(
     string HostId,
@@ -261,7 +281,10 @@ internal sealed record ModelsSettingsState(
     DeleteEndpointModalState? DeleteConfirm,
     ConsentModalState? Consent,
     HotHostBannerState? HotHost = null,
-    bool LocalHostRefreshing = false);
+    bool LocalHostRefreshing = false,
+    IReadOnlyList<CloudRegionState>? CloudRegions = null,
+    CloudCheckState? FormCheck = null,
+    string? ModelAddError = null);
 
 internal sealed record AboutSettingsState(
     string Version,
@@ -557,25 +580,41 @@ internal sealed record SettingsViewState(
             var localHostGroups = localHostSupported
                 ? BuildLocalHostGroups(stage, vm, discoveredHosts, hostDownloads, hardware, texts)
                 : [];
-            var cloudOptions = cloudStep is null
+            var stageModel = stage switch
+            {
+                ModelStage.Speech => vm.SpeechModel,
+                ModelStage.Cleaner => vm.CleanerModel,
+                _ => vm.TranslatorModel
+            };
+            var cloudOptions = cloudStep is not { } step
                 ? []
                 : vm.Endpoints.Select(endpoint =>
                 {
                     var activeHere = cloudRouted && endpoint.Id == stageEndpoint?.Id;
                     var usableHere = stage == ModelStage.Speech ? endpoint.SpeechUsable : endpoint.Usable;
+                    var region = BailianRegions.ById(endpoint.RegionId);
                     return new StageCloudOptionState(
                         endpoint.Id,
                         endpoint.Name,
                         endpoint.BaseUrl,
                         HostOf(endpoint.BaseUrl),
-                        endpoint.Model,
                         endpoint.HasKey,
                         usableHere,
                         Active: activeHere,
-                        texts.PeerStageBadge(stage, activeHere, endpoint.UsedForClean, endpoint.UsedForTranslate, endpoint.UsedForSpeech));
+                        texts.PeerStageBadge(stage, activeHere, endpoint.UsedForClean, endpoint.UsedForTranslate, endpoint.UsedForSpeech),
+                        endpoint.RegionId,
+                        CheckOf(vm.EndpointChecks.GetValueOrDefault(endpoint.Id), texts),
+                        vm.CloudModels(step, endpoint).Select(choice => new CloudModelItemState(
+                            choice.Id,
+                            choice.Recommended,
+                            choice.Snapshot,
+                            choice.Listed,
+                            choice.Manual,
+                            Active: activeHere && choice.Id == stageModel,
+                            texts.CloudModelMeta(choice.Info, region?.Domestic ?? false))).ToArray());
                 }).ToArray();
 
-            var notice = texts.StageNotice(stage, vm.CleanupEnabled, vm.CloudSpeech, vm.SpeechEndpoint?.Model, activeId, cloudRouted || localHostRouted);
+            var notice = texts.StageNotice(stage, vm.CleanupEnabled, vm.CloudSpeech, vm.CloudSpeech ? vm.SpeechModel : null, activeId, cloudRouted || localHostRouted);
             var hasWorkingCurrent = cloudRouted || localHostRouted || currentStageInstalled;
 
             ModelDownloadState? stageRunningDownload = null;
@@ -695,6 +734,7 @@ internal sealed record SettingsViewState(
                 targetEndpoint.Id,
                 targetEndpoint.Name,
                 HostOf(targetEndpoint.BaseUrl),
+                pending.Model,
                 previousName);
         }
 
@@ -720,7 +760,16 @@ internal sealed record SettingsViewState(
             deleteModal,
             consentModal,
             hotBanner,
-            vm.IsRefreshingLocalHosts);
+            vm.IsRefreshingLocalHosts,
+            [.. BailianRegions.All.Select(region => new CloudRegionState(region.Id, texts.RegionLabel(region.Id), region.BaseUrl, region.Domestic))],
+            vm.Form is null ? null : CheckOf(vm.FormCheck, texts),
+            vm.ModelAddError?.ToString().ToLowerInvariant());
+    }
+
+    private static CloudCheckState CheckOf(EndpointCheck? check, SettingsTexts texts)
+    {
+        check ??= EndpointCheck.Of(EndpointCheckState.Unchecked);
+        return new CloudCheckState(check.State.ToString().ToLowerInvariant(), texts.CloudCheckText(check));
     }
 
     private static HotHostBannerState? BuildHotHostBanner(

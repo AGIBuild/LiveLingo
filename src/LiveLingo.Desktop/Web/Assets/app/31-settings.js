@@ -607,48 +607,110 @@
     </li>`;
   };
 
-  const CloudModelCard = ({ stage, step, ep }) => {
-    const radioId = 'model-cloud-' + step + '-' + ep.id;
-    const canChoose = ep.usable && !ep.active;
-    const choose = () => { if (canChoose) LL.send('selectCloudModel', { step, endpointId: ep.id }); };
-    return html`<li id=${'model-cloud-card-' + step + '-' + ep.id}
-      class=${'mcard cloud' + (ep.active ? ' active' : '') + (!ep.usable && !ep.active ? ' unsupported' : '') + (canChoose ? ' selectable' : '')}
+  // One model of a connection. The radio is the keyboard path; the whole row is the pointer path.
+  const CloudModelRow = ({ stage, step, ep, m }) => {
+    const radioId = 'model-cloud-' + step + '-' + ep.id + '-' + m.id;
+    const canChoose = ep.usable && !m.active;
+    const choose = () => { if (canChoose) LL.send('selectCloudModel', { step, endpointId: ep.id, model: m.id }); };
+    return html`<li id=${'model-cloud-row-' + step + '-' + ep.id + '-' + m.id}
+      class=${'cmodel' + (m.active ? ' active' : '') + (canChoose ? ' selectable' : '')}
       onClick=${(e) => { if (!e.target.closest('button, input, label')) choose(); }}>
-      <div class="mcard-top">
-        <input type="radio" class="mradio" id=${radioId} name=${'stage-' + stage}
-          aria-label=${ep.name + ' · ' + ep.model} checked=${ep.active} disabled=${!canChoose && !ep.active}
-          onChange=${(e) => { e.target.checked = ep.active; choose(); }}/>
-        <div class="mcard-body">
-          <div class="mcard-head">
-            <span class="mrank cloud">${LL.t('models.cloud.badge')}</span>
-            <label class="mname" for=${radioId}>${ep.name}</label>
-            <span class="chip mini">${ep.model}</span>
-            ${ep.active && html`<span class="chip mini ok">${LL.t('models.state.activeInstalled')}</span>`}
-            ${ep.peerBadge && html`<span class="chip mini">${ep.peerBadge}</span>`}
-            ${!ep.usable && html`<span class="chip mini warn">${LL.t('models.cloud.incomplete')}</span>`}
-          </div>
-          <p class="mcard-desc"><span>${ep.host} · ${ep.hasKey ? LL.t('cloud.keySaved') : LL.t('cloud.keyMissing')}</span></p>
-          <p class="mcard-foot"><span>${LL.t(stage === 'speech' ? 'models.cloud.speechFootprint' : 'models.cloud.footprint')}</span></p>
+      <input type="radio" class="mradio" id=${radioId} name=${'stage-' + stage}
+        aria-label=${ep.name + ' · ' + m.id} checked=${m.active} disabled=${!canChoose && !m.active}
+        onChange=${(e) => { e.target.checked = m.active; choose(); }}/>
+      <div class="cmodel-body">
+        <div class="mcard-head">
+          <label class="mname" for=${radioId}><code>${m.id}</code></label>
+          ${m.recommended && html`<span class="chip mini rec">★ ${LL.t('cloud.rec')}</span>`}
+          ${ep.regionId && !m.listed && html`<span class="chip mini">${LL.t('cloud.unlisted')}</span>`}
+          ${m.manual && html`<span class="chip mini">${LL.t('cloud.manual')}</span>`}
+          ${m.snapshot && html`<span class="chip mini">${LL.t('cloud.snapshot')}</span>`}
+          ${m.active && html`<span class="chip mini ok">${LL.t('models.state.activeInstalled')}</span>`}
         </div>
-        <div class="mcard-actions">
-          ${ep.active && html`<button type="button" id=${'model-cloud-local-' + step + '-' + ep.id} class="btn compact"
-            aria-label=${LL.t('models.cloud.useLocal') + ' ' + ep.name}
-            onClick=${() => LL.send('useLocalStage', { step })}>${LL.t('models.cloud.useLocal')}</button>`}
-          ${canChoose && html`<button type="button" id=${'model-cloud-use-' + step + '-' + ep.id} class="btn compact"
-            aria-label=${LL.t('models.action.enable') + ' ' + ep.name}
-            onClick=${choose}>${LL.t('models.action.enable')}</button>`}
-          <div class="mcard-links">
-            <button type="button" id=${'stage-cloud-edit-' + stage + '-' + ep.id} class="link"
-              aria-label=${LL.t('cloud.edit') + ' ' + ep.name}
-              onClick=${() => LL.send('openEndpointForm', { id: ep.id })}>${LL.t('cloud.edit')}</button>
-            <button type="button" id=${'stage-cloud-delete-' + stage + '-' + ep.id} class="link danger"
-              aria-label=${LL.t('cloud.delete') + ' ' + ep.name}
-              onClick=${() => LL.send('deleteEndpoint', { id: ep.id })}>${LL.t('cloud.delete')}</button>
-          </div>
-        </div>
+        ${m.meta && html`<p class="cmodel-meta">${m.meta}</p>`}
       </div>
+      ${m.manual && !m.listed && html`<button type="button" id=${'model-cloud-remove-' + step + '-' + ep.id + '-' + m.id} class="link danger"
+        aria-label=${LL.t('cloud.removeModel') + ' ' + m.id}
+        onClick=${() => LL.send('removeCloudModel', { endpointId: ep.id, model: m.id })}>${LL.t('cloud.removeModel')}</button>`}
     </li>`;
   };
+
+  // One saved connection (a key and where it is valid) with the models each stage can pick on it.
+  class CloudConnectionCard extends preact.Component {
+    state = { draft: '', tried: false };
+
+    componentDidUpdate(before) {
+      if (this.state.tried && this.props.addError === null && before.addError !== null) this.setState({ draft: '', tried: false });
+    }
+
+    add = (e) => {
+      e.preventDefault();
+      this.setState({ tried: true });
+      LL.send('addCloudModel', { step: this.props.step, endpointId: this.props.ep.id, model: this.state.draft });
+    };
+
+    render({ stage, step, ep, region, addError }, { draft, tried }) {
+      const bailian = Boolean(ep.regionId);
+      const shown = ep.models.filter((m) => !bailian || m.recommended || m.active || m.manual);
+      const others = ep.models.filter((m) => !shown.includes(m));
+      const rows = (list) => list.map((m) => html`<${CloudModelRow} key=${m.id} stage=${stage} step=${step} ep=${ep} m=${m}/>`);
+      const tone = { ok: 'ok', checking: 'info', unchecked: '' }[ep.check.state] ?? 'bad';
+      const active = ep.active;
+      return html`<li id=${'model-cloud-card-' + step + '-' + ep.id} class=${'mcard cloud conn' + (active ? ' active' : '')}>
+        <div class="mcard-top">
+          <div class="mcard-body">
+            <div class="mcard-head">
+              <span class="mrank cloud">${LL.t('models.cloud.badge')}</span>
+              <b class="mname">${ep.name}</b>
+              ${region && html`<span class="chip mini">${region.label}</span>`}
+              ${ep.peerBadge && html`<span class="chip mini">${ep.peerBadge}</span>`}
+              ${!ep.usable && html`<span class="chip mini warn">${LL.t('models.cloud.incomplete')}</span>`}
+            </div>
+            <p class="mcard-desc"><span>${ep.host} · ${ep.hasKey ? LL.t('cloud.keySaved') : LL.t('cloud.keyMissing')}</span></p>
+            ${bailian && html`<div class="conn-line">
+              <p id=${'cloud-check-' + ep.id} class=${'conn-status ' + tone} role="status" aria-live="polite">${ep.check.text}</p>
+              <button type="button" id=${'cloud-recheck-' + ep.id} class="link" disabled=${ep.check.state === 'checking' || !ep.hasKey}
+                aria-label=${LL.t('cloud.recheck') + ' ' + ep.name}
+                onClick=${() => LL.send('checkEndpoints', { id: ep.id })}>${LL.t('cloud.recheck')}</button>
+            </div>`}
+          </div>
+          <div class="mcard-actions">
+            ${active && html`<button type="button" id=${'model-cloud-local-' + step + '-' + ep.id} class="btn compact"
+              aria-label=${LL.t('models.cloud.useLocal') + ' ' + ep.name}
+              onClick=${() => LL.send('useLocalStage', { step })}>${LL.t('models.cloud.useLocal')}</button>`}
+            <div class="mcard-links">
+              <button type="button" id=${'stage-cloud-edit-' + stage + '-' + ep.id} class="link"
+                aria-label=${LL.t('cloud.edit') + ' ' + ep.name}
+                onClick=${() => LL.send('openEndpointForm', { id: ep.id })}>${LL.t('cloud.edit')}</button>
+              <button type="button" id=${'stage-cloud-delete-' + stage + '-' + ep.id} class="link danger"
+                aria-label=${LL.t('cloud.delete') + ' ' + ep.name}
+                onClick=${() => LL.send('deleteEndpoint', { id: ep.id })}>${LL.t('cloud.delete')}</button>
+            </div>
+          </div>
+        </div>
+        ${ep.models.length === 0
+          ? html`<p class="cmodel-empty">${LL.t('cloud.noModels')}</p>`
+          : html`<ul class="cmodel-list">${rows(shown)}</ul>`}
+        ${others.length > 0 && html`<details class="s-disclosure cmodel-others">
+          <summary><span>${fmt('cloud.others', others.length)}</span></summary>
+          <div class="s-disclosure-body"><ul class="cmodel-list">${rows(others)}</ul></div>
+        </details>`}
+        <form class="cmodel-add" onSubmit=${this.add} novalidate>
+          <input id=${'cloud-add-model-' + step + '-' + ep.id} value=${draft} maxlength="256" autocomplete="off" spellcheck="false"
+            placeholder=${LL.t('cloud.addModel.placeholder')} aria-label=${LL.t('cloud.addModel') + ' · ' + ep.name}
+            aria-invalid=${tried && addError ? 'true' : undefined}
+            onInput=${(e) => this.setState({ draft: e.target.value })}/>
+          <button type="submit" id=${'cloud-add-model-submit-' + step + '-' + ep.id} class="btn compact">${LL.t('cloud.addModel.submit')}</button>
+        </form>
+        ${tried && addError && html`<p class="err cmodel-err" role="alert">${LL.t('cloud.modelError.' + addError)}</p>`}
+        ${bailian && html`<p class="cmodel-quota">
+          <span>${LL.t('cloud.quota')}${region && !region.domestic ? ' ' + LL.t('cloud.currencyNote') : ''}</span>
+          <button type="button" id=${'cloud-console-' + ep.id} class="link accent"
+            onClick=${() => LL.send('openCloudConsole', { regionId: ep.regionId })}>${LL.t('cloud.quota.open')}</button>
+        </p>`}
+      </li>`;
+    }
+  }
 
   const hostSuitabilityClass = (s) =>
     s === 'catalogverified' || s === 'flagshipbilingual' ? 'chip mini rec'
@@ -819,7 +881,17 @@
       }
     }
 
-    render({ group, localHostRefreshing }, { source }) {
+    // Looking at the cloud list is what asks the provider for the models; nothing is contacted before that.
+    componentDidMount() {
+      if (this.state.source === 'cloud') LL.send('checkEndpoints', { id: null });
+    }
+
+    showCloud = () => {
+      this.setState({ source: 'cloud' });
+      LL.send('checkEndpoints', { id: null });
+    };
+
+    render({ group, localHostRefreshing, cloud }, { source }) {
       const compatible = group.options.filter((o) => o.fit !== 'unsupported' || o.active);
       const unsupported = group.options.filter((o) => o.fit === 'unsupported' && !o.active);
       const activeSource = group.cloudRouted ? 'cloud' : group.localHostRouted ? 'host' : 'local';
@@ -854,7 +926,7 @@
               ${activeSource === 'host' && html`<span class="src-active-dot" aria-hidden="true"></span>`}
             </button>`}
             ${group.cloudStep && html`<button type="button" id=${'source-cloud-' + group.stage} aria-pressed=${String(showCloud)}
-              onClick=${() => this.setState({ source: 'cloud' })}>
+              onClick=${this.showCloud}>
               <${Icon} name="cloud"/>
               <span>${LL.t('models.source.cloud')}</span>
               <span class="src-count">${cloudCount}</span>
@@ -878,7 +950,8 @@
                   onClick=${() => LL.send('openEndpointForm', { id: null })}>${LL.t('models.cloud.add')}</button>
               </div>`
             : html`<ul class="mcard-list">${group.cloudOptions.map((ep) =>
-                html`<${CloudModelCard} key=${ep.id} stage=${group.stage} step=${group.cloudStep} ep=${ep}/>`)}</ul>`}
+                html`<${CloudConnectionCard} key=${ep.id} stage=${group.stage} step=${group.cloudStep} ep=${ep}
+                  region=${cloud.regions.find((r) => r.id === ep.regionId)} addError=${cloud.addError}/>`)}</ul>`}
         </div>`}
 
         ${showLocal && html`<div class="msource-group">
@@ -1008,14 +1081,14 @@
   const answer = (allow) => LL.send('consent', { allow });
 
   const Consent = ({ c }) => html`<${Modal} id="consent" title=${LL.t('consent.' + c.step)}
-    returnTo=${'model-cloud-' + c.step + '-' + c.endpointId} onClose=${() => answer(false)}>
+    returnTo=${'model-cloud-' + c.step + '-' + c.endpointId + '-' + c.model} onClose=${() => answer(false)}>
     <p>${c.step === 'speech'
       ? (c.previousEndpointName
-          ? fmt('consent.speechSwitchBody', c.previousEndpointName, c.endpointName, c.host)
-          : fmt('consent.speechBody', c.endpointName, c.host))
+          ? fmt('consent.speechSwitchBody', c.previousEndpointName, c.endpointName, c.host + ' · ' + c.model)
+          : fmt('consent.speechBody', c.endpointName, c.host + ' · ' + c.model))
       : (c.previousEndpointName
-          ? fmt('consent.switchBody', c.previousEndpointName, c.endpointName, c.host)
-          : fmt('consent.body', c.endpointName, c.host))}</p>
+          ? fmt('consent.switchBody', c.previousEndpointName, c.endpointName, c.host + ' · ' + c.model)
+          : fmt('consent.body', c.endpointName, c.host + ' · ' + c.model))}</p>
     <div class="dlg-actions">
       <button type="button" id="consent-keep" class="btn" data-initial onClick=${() => answer(false)}>${LL.t(c.previousEndpointName ? 'consent.keepCurrent' : 'consent.keepLocal')}</button>
       <button type="button" id="consent-allow" class="btn primary" onClick=${() => answer(true)}>${LL.t('consent.allow')}</button>
@@ -1026,8 +1099,24 @@
     constructor(props) {
       super(props);
       const e = props.endpoint;
-      this.state = { name: e?.name ?? '', url: e?.url ?? '', model: e?.model ?? '', key: '' };
+      // A new connection starts as Bailian (the one with a model list); an existing one keeps the kind it has.
+      const bailian = e ? Boolean(e.regionId) : true;
+      this.state = {
+        name: e?.name ?? '', url: bailian ? '' : (e?.url ?? ''), model: '', key: '',
+        bailian, regionId: e?.regionId ?? props.regions[0].id,
+        // A saved Bailian address stays as it is (a workspace's own domain differs from its region's) until the region is changed.
+        regionUrl: bailian && e ? e.url : props.regions[0].baseUrl
+      };
     }
+
+    // What is sent as the address.
+    address = () => (this.state.bailian ? this.state.regionUrl : this.state.url);
+
+    // Checking is what the key blur and the region change ask for; typing never does.
+    check = () => {
+      const { bailian, key } = this.state;
+      if (bailian && (key.trim() || this.props.endpoint?.hasKey)) LL.send('checkEndpointForm', { baseUrl: this.address(), apiKey: key });
+    };
 
     componentDidUpdate(before) {
       const { form } = this.props;
@@ -1039,52 +1128,57 @@
 
     field = (name) => (e) => this.setState({ [name]: e.target.value });
 
-    fillQwenAsr = () => {
-      this.setState({
-        name: 'Qwen-Audio-3.1-ASR',
-        url: 'https://dashscope.aliyuncs.com/api/v1',
-        model: 'qwen-audio-3.1-asr-flash-message'
-      }, () => this.pane?.querySelector('#ep-key')?.focus());
-    };
+    setRegion = (e) => this.setState({
+      regionId: e.target.value,
+      regionUrl: this.props.regions.find((r) => r.id === e.target.value).baseUrl
+    }, this.check);
 
     submit = (e) => {
       e.preventDefault();
-      const { name, url, model, key } = this.state;
+      const { name, model, key, bailian } = this.state;
       this.submitted = true;
-      LL.send('saveEndpoint', { label: name, baseUrl: url, model, apiKey: key });
+      LL.send('saveEndpoint', { label: name, baseUrl: this.address(), model: bailian ? '' : model, apiKey: key });
     };
 
     onKeyDown = (e) => {
       if (e.key === 'Enter' && (e.isComposing || e.keyCode === 229)) e.preventDefault();
     };
 
-    render({ form, endpoint, stage }, { name, url, model, key }) {
+    render({ form, endpoint, stage, regions, check }, { name, url, model, key, bailian, regionId, regionUrl }) {
       const adding = form.id === null;
       const isSpeech = stage === 'speech';
+      const needsModel = !bailian && (adding || (endpoint?.models.length ?? 0) === 0);
+      const tone = { ok: 'ok', checking: 'info' }[check?.state] ?? 'bad';
       const bad = (field) => (form.error && FORM_FIELD[form.error] === field ? 'true' : undefined);
       const returnTo = adding ? ('stage-cloud-add-' + stage) : ('stage-cloud-edit-' + stage + '-' + form.id);
       return html`<${Modal} id="endpoint-form" title=${LL.t(adding ? 'cloud.form.add' : 'cloud.form.edit')}
         returnTo=${returnTo} onClose=${() => LL.send('closeEndpointForm')}
         ref=${(modal) => (this.pane = modal?.pane)}>
         <form class="endpoint-form" onSubmit=${this.submit} onKeyDown=${this.onKeyDown} novalidate>
-          ${adding && isSpeech && html`<div class="ep-preset">
-            <span>${LL.t('cloud.preset.qwenAsrHint')}</span>
-            <button type="button" id="ep-preset-qwen-asr" class="btn compact" onClick=${this.fillQwenAsr}>${LL.t('cloud.preset.qwenAsr')}</button>
+          ${adding && html`<div class="source-seg ep-provider" role="group" aria-label=${LL.t('cloud.provider')}>
+            <button type="button" id="ep-provider-bailian" aria-pressed=${String(bailian)}
+              onClick=${() => this.setState({ bailian: true })}>${LL.t('cloud.provider.bailian')}</button>
+            <button type="button" id="ep-provider-custom" aria-pressed=${String(!bailian)}
+              onClick=${() => this.setState({ bailian: false })}>${LL.t('cloud.provider.custom')}</button>
           </div>`}
           <label>${LL.t('cloud.name')}<input id="ep-name" value=${name} maxlength="40"
-            placeholder=${LL.t(isSpeech ? 'cloud.speech.name.example' : 'cloud.name.example')} data-initial
+            placeholder=${bailian ? LL.t('cloud.provider.bailian') : LL.t('cloud.name.example')} data-initial
             autocomplete="off" spellcheck="false" aria-invalid=${bad('ep-name')} onInput=${this.field('name')}/></label>
-          <label>${LL.t('cloud.baseUrl')}<input id="ep-url" type="url" value=${url}
-            placeholder=${isSpeech ? 'https://dashscope.aliyuncs.com/api/v1' : 'https://…/v1'}
-            autocomplete="off" spellcheck="false" aria-invalid=${bad('ep-url')} onInput=${this.field('url')}/>
-            <small>${LL.t(isSpeech ? 'cloud.speech.baseUrl.desc' : 'cloud.baseUrl.desc')}</small></label>
-          <label>${LL.t('cloud.model')}<input id="ep-model" value=${model}
-            placeholder=${isSpeech ? 'qwen-audio-3.1-asr-flash-message' : ''}
+          ${bailian
+            ? html`<label>${LL.t('cloud.region')}<select id="ep-region" value=${regionId} onChange=${this.setRegion}>
+                ${regions.map((r) => html`<option value=${r.id} selected=${r.id === regionId}>${r.label}</option>`)}
+              </select><small id="ep-host">${new URL(regionUrl).host} · ${LL.t('cloud.region.hint')}</small></label>`
+            : html`<label>${LL.t('cloud.baseUrl')}<input id="ep-url" type="url" value=${url}
+                placeholder="https://…/v1"
+                autocomplete="off" spellcheck="false" aria-invalid=${bad('ep-url')} onInput=${this.field('url')}/>
+                <small>${LL.t(isSpeech ? 'cloud.speech.baseUrl.desc' : 'cloud.baseUrl.desc')}</small></label>`}
+          ${needsModel && html`<label>${LL.t('cloud.model')}<input id="ep-model" value=${model}
             autocomplete="off" spellcheck="false" aria-invalid=${bad('ep-model')} onInput=${this.field('model')}/>
-            <small>${LL.t(isSpeech ? 'cloud.speech.model.desc' : 'cloud.model.desc')}</small></label>
+            <small>${LL.t(isSpeech ? 'cloud.speech.model.desc' : 'cloud.model.desc')}</small></label>`}
           <label>${LL.t('cloud.apiKey')}<input id="ep-key" type="password" value=${key} placeholder=${endpoint?.hasKey ? LL.t('cloud.keyStored') : ''}
-            autocomplete="off" spellcheck="false" aria-invalid=${bad('ep-key')} onInput=${this.field('key')}/>
+            autocomplete="off" spellcheck="false" aria-invalid=${bad('ep-key')} onInput=${this.field('key')} onBlur=${this.check}/>
             <small>${LL.t('cloud.apiKey.desc')}</small></label>
+          ${bailian && check && check.state !== 'unchecked' && html`<p id="ep-check" class=${'conn-status ' + tone} role="status" aria-live="polite">${check.text}</p>`}
           ${form.error && html`<p class="err" role="alert">${LL.t('cloud.error.' + form.error)}</p>`}
           <div class="dlg-actions">
             <button type="button" id="ep-cancel" class="btn" onClick=${() => LL.send('closeEndpointForm')}>${LL.t('cloud.form.cancel')}</button>
@@ -1189,10 +1283,12 @@
           </button>`)}
         </div>
         ${activeStage ? html`<${ModelStageSection} key=${activeStage.stage} group=${activeStage} localHostRefreshing=${m.localHostRefreshing}
-            hasCloudModal=${Boolean(m.consent || m.form || m.deleteConfirm)}/>`
+            hasCloudModal=${Boolean(m.consent || m.form || m.deleteConfirm)}
+            cloud=${{ regions: m.cloudRegions, addError: m.modelAddError }}/>`
           : html`<${ModelStorageSection} s=${m.storage}/>`}
         ${m.consent && html`<${Consent} c=${m.consent}/>`}
-        ${m.form && html`<${EndpointForm} form=${m.form} stage=${cloudStage} endpoint=${cloudEndpoints.find((e) => e.id === m.form.id)}/>`}
+        ${m.form && html`<${EndpointForm} form=${m.form} stage=${cloudStage} endpoint=${cloudEndpoints.find((e) => e.id === m.form.id)}
+          regions=${m.cloudRegions} check=${m.formCheck}/>`}
         ${m.deleteConfirm && html`<${DeleteEndpointDialog} d=${m.deleteConfirm} stage=${cloudStage}/>`}
       </div>`;
     }

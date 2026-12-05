@@ -60,6 +60,13 @@ public partial class CloudSettings : ObservableObject
     [NotifyPropertyChangedFor(nameof(Clean), nameof(CleanerEndpoint))]
     private string _cleanerEndpointId = "";
 
+    /// <summary>The model each stage uses on its endpoint; only meaningful while that stage is bound to a cloud endpoint.</summary>
+    [ObservableProperty] private string _speechModel = "";
+
+    [ObservableProperty] private string _translatorModel = "";
+
+    [ObservableProperty] private string _cleanerModel = "";
+
     /// <summary>True when speech recognition is routed to a cloud endpoint.</summary>
     [JsonIgnore]
     public bool Speech => !string.IsNullOrEmpty(SpeechEndpointId);
@@ -107,6 +114,31 @@ public partial class CloudSettings : ObservableObject
     /// </summary>
     public bool MigrateLegacy()
     {
+        var changed = MigrateSingleEndpoint();
+
+        // A model used to belong to its endpoint; now every stage names its own and the endpoint keeps the names it was given.
+        foreach (var endpoint in Endpoints.Where(endpoint => endpoint.LegacyModel is not null))
+        {
+            var model = endpoint.LegacyModel!.Trim();
+            endpoint.LegacyModel = null;
+            changed = true;
+            if (model.Length == 0)
+                continue;
+
+            endpoint.ManualModels.Add(model);
+            if (SpeechEndpointId == endpoint.Id && SpeechModel.Length == 0)
+                SpeechModel = model;
+            if (TranslatorEndpointId == endpoint.Id && TranslatorModel.Length == 0)
+                TranslatorModel = model;
+            if (CleanerEndpointId == endpoint.Id && CleanerModel.Length == 0)
+                CleanerModel = model;
+        }
+
+        return changed;
+    }
+
+    private bool MigrateSingleEndpoint()
+    {
         if (LegacyBaseUrl is null && LegacyModel is null && LegacyActiveEndpointId is null
             && LegacyTranslate is null && LegacyClean is null)
         {
@@ -122,7 +154,7 @@ public partial class CloudSettings : ObservableObject
                 Id = CloudEndpoint.NewId(),
                 Name = "Default",
                 BaseUrl = LegacyBaseUrl.Trim(),
-                Model = (LegacyModel ?? "").Trim(),
+                LegacyModel = (LegacyModel ?? "").Trim(),
                 SecretId = LegacyApiKeySecretId
             };
             Endpoints = [endpoint];
@@ -156,6 +188,9 @@ public partial class CloudSettings : ObservableObject
         SpeechEndpointId = SpeechEndpointId,
         TranslatorEndpointId = TranslatorEndpointId,
         CleanerEndpointId = CleanerEndpointId,
+        SpeechModel = SpeechModel,
+        TranslatorModel = TranslatorModel,
+        CleanerModel = CleanerModel,
         LegacyBaseUrl = LegacyBaseUrl,
         LegacyModel = LegacyModel,
         LegacyActiveEndpointId = LegacyActiveEndpointId,
@@ -170,12 +205,21 @@ public sealed class CloudEndpoint
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string BaseUrl { get; set; } = "";
-    public string Model { get; set; } = "";
     public string SecretId { get; set; } = "";
+
+    /// <summary>Model names the user typed in because the provider's list lacks them (or there is no list); the stage picks which one runs.</summary>
+    public List<string> ManualModels { get; set; } = [];
+
+    /// <summary>The single model an endpoint used to carry; read only to migrate into <see cref="ManualModels"/> and the stage that used it, never written.</summary>
+    [JsonPropertyName("model"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyModel { get; set; }
 
     public static string NewId() => Guid.NewGuid().ToString("N");
 
-    public CloudEndpoint DeepClone() => new() { Id = Id, Name = Name, BaseUrl = BaseUrl, Model = Model, SecretId = SecretId };
+    public CloudEndpoint DeepClone() => new()
+    {
+        Id = Id, Name = Name, BaseUrl = BaseUrl, SecretId = SecretId, ManualModels = [.. ManualModels], LegacyModel = LegacyModel
+    };
 }
 
 /// <summary>One stage's explicit binding to a discovered or custom loopback local model host (Bionic, LM Studio, Ollama, etc.).</summary>

@@ -204,22 +204,52 @@
             "name": "Main",
             "url": "https://api.example.com/v1",
             "host": "api.example.com",
-            "model": "m",
             "hasKey": true,
             "usable": true,
             "active": false,
-            "peerBadge": "用于：翻译"
+            "peerBadge": "用于：翻译",
+            "regionId": null,
+            "check": {
+              "state": "unchecked",
+              "text": "尚未检测"
+            },
+            "models": [
+              {
+                "id": "m",
+                "recommended": false,
+                "snapshot": false,
+                "listed": false,
+                "manual": true,
+                "active": false,
+                "meta": null
+              }
+            ]
           },
           {
             "id": "other",
             "name": "Other",
             "url": "https://other.example.com/v1",
             "host": "other.example.com",
-            "model": "o",
             "hasKey": true,
             "usable": true,
             "active": false,
-            "peerBadge": null
+            "peerBadge": null,
+            "regionId": null,
+            "check": {
+              "state": "unchecked",
+              "text": "尚未检测"
+            },
+            "models": [
+              {
+                "id": "o",
+                "recommended": false,
+                "snapshot": false,
+                "listed": false,
+                "manual": true,
+                "active": false,
+                "meta": null
+              }
+            ]
           }
         ],
         "options": [
@@ -318,22 +348,52 @@
             "name": "Main",
             "url": "https://api.example.com/v1",
             "host": "api.example.com",
-            "model": "m",
             "hasKey": true,
             "usable": true,
             "active": false,
-            "peerBadge": "用于：翻译"
+            "peerBadge": "用于：翻译",
+            "regionId": null,
+            "check": {
+              "state": "unchecked",
+              "text": "尚未检测"
+            },
+            "models": [
+              {
+                "id": "m",
+                "recommended": false,
+                "snapshot": false,
+                "listed": false,
+                "manual": true,
+                "active": false,
+                "meta": null
+              }
+            ]
           },
           {
             "id": "other",
             "name": "Other",
             "url": "https://other.example.com/v1",
             "host": "other.example.com",
-            "model": "o",
             "hasKey": true,
             "usable": true,
             "active": false,
-            "peerBadge": null
+            "peerBadge": null,
+            "regionId": null,
+            "check": {
+              "state": "unchecked",
+              "text": "尚未检测"
+            },
+            "models": [
+              {
+                "id": "o",
+                "recommended": false,
+                "snapshot": false,
+                "listed": false,
+                "manual": true,
+                "active": false,
+                "meta": null
+              }
+            ]
           }
         ],
         "options": [
@@ -456,22 +516,52 @@
             "name": "Main",
             "url": "https://api.example.com/v1",
             "host": "api.example.com",
-            "model": "m",
             "hasKey": true,
             "usable": true,
             "active": true,
-            "peerBadge": null
+            "peerBadge": null,
+            "regionId": null,
+            "check": {
+              "state": "unchecked",
+              "text": "尚未检测"
+            },
+            "models": [
+              {
+                "id": "m",
+                "recommended": false,
+                "snapshot": false,
+                "listed": false,
+                "manual": true,
+                "active": true,
+                "meta": null
+              }
+            ]
           },
           {
             "id": "other",
             "name": "Other",
             "url": "https://other.example.com/v1",
             "host": "other.example.com",
-            "model": "o",
             "hasKey": true,
             "usable": true,
             "active": false,
-            "peerBadge": null
+            "peerBadge": null,
+            "regionId": null,
+            "check": {
+              "state": "unchecked",
+              "text": "尚未检测"
+            },
+            "models": [
+              {
+                "id": "o",
+                "recommended": false,
+                "snapshot": false,
+                "listed": false,
+                "manual": true,
+                "active": false,
+                "meta": null
+              }
+            ]
           }
         ],
         "options": [
@@ -620,7 +710,38 @@
     "deleteConfirm": null,
     "consent": null,
     "hotHost": null,
-    "localHostRefreshing": false
+    "localHostRefreshing": false,
+    "cloudRegions": [
+      {
+        "id": "cn-beijing",
+        "label": "华北2（北京）",
+        "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "domestic": true
+      },
+      {
+        "id": "singapore",
+        "label": "新加坡",
+        "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "domestic": false
+      },
+      {
+        "id": "cn-hongkong",
+        "label": "中国香港",
+        "baseUrl": "https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1",
+        "domestic": false
+      },
+      {
+        "id": "us-virginia",
+        "label": "美国（弗吉尼亚）",
+        "baseUrl": "https://dashscope-us.aliyuncs.com/compatible-mode/v1",
+        "domestic": false
+      }
+    ],
+    "formCheck": {
+      "state": "unchecked",
+      "text": "尚未检测"
+    },
+    "modelAddError": null
   },
   "about": {
     "version": "2.0.0",

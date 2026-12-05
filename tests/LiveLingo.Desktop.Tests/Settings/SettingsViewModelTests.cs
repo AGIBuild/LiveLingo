@@ -1,3 +1,4 @@
+using LiveLingo.Core.Cloud;
 using LiveLingo.Core.Models;
 using LiveLingo.Core.Cleanup;
 using LiveLingo.Core.Translation;
@@ -20,6 +21,7 @@ public class SettingsViewModelTests
         public IModelManager Models { get; } = Substitute.For<IModelManager>();
         public IModelDownloadCoordinator Downloads { get; } = Substitute.For<IModelDownloadCoordinator>();
         public IMicrophone Microphone { get; } = Substitute.For<IMicrophone>();
+        public ICloudModelProbe Probe { get; } = Substitute.For<ICloudModelProbe>();
         public RecentDrafts Recent { get; } = new();
         public Services.Preferences.MemoryPreferencesStore PreferenceStore { get; } = new();
         public ModelSelectionCoordinator Coordinator { get; }
@@ -45,7 +47,7 @@ public class SettingsViewModelTests
             var probe = Substitute.For<IHardwareProbe>();
             probe.Detect().Returns(hardware ?? HardwareProfile.Baseline32GbAppleMetal);
             Coordinator = new ModelSelectionCoordinator(service, Models, Downloads, probe);
-            Vm = new SettingsViewModel(service, Secrets, Models, Recent, Microphone, new ComposerPreferences(PreferenceStore, service), Coordinator);
+            Vm = new SettingsViewModel(service, Secrets, Models, Recent, Microphone, new ComposerPreferences(PreferenceStore, service), Coordinator, probe: Probe);
         }
 
         public SettingsModel Last => Saved[^1];
@@ -308,12 +310,12 @@ public class SettingsViewModelTests
     {
         var f = new Fixture(CloudTestData.WithEndpoints(), storedKey: null);
 
-        Assert.False(f.Vm.TryApplyCloudEndpoint(CloudStep.Translate, "main"));
+        Assert.False(f.Vm.TryApplyCloudModel(CloudStep.Translate, "main", "m"));
         Assert.True(f.Vm.CloudInvalid);
         Assert.False(f.Vm.CloudTranslate);
 
         f.Vm.CloudInvalid = false;
-        f.Vm.SelectCloudEndpoint(CloudStep.Translate, "missing");
+        f.Vm.SelectCloudModel(CloudStep.Translate, "missing", "m");
         Assert.True(f.Vm.CloudInvalid);
         Assert.Null(f.Vm.PendingConsent);
         Assert.Empty(f.Saved);
@@ -330,7 +332,7 @@ public class SettingsViewModelTests
         var saved = Assert.Single(f.Last.Cloud.Endpoints);
         Assert.Equal("Foundry", saved.Name);
         Assert.Equal("https://example.openai.azure.com/openai/v1", saved.BaseUrl);
-        Assert.Equal("gpt-4.1-mini", saved.Model);
+        Assert.Equal(["gpt-4.1-mini"], saved.ManualModels);
         await f.Secrets.Received(1).SetSecretAsync(saved.SecretId, "sk-secret", Arg.Any<CancellationToken>());
         Assert.Equal("", f.Last.Cloud.TranslatorEndpointId);
         Assert.Equal("", f.Last.Cloud.CleanerEndpointId);
@@ -382,7 +384,7 @@ public class SettingsViewModelTests
         await f.Vm.SaveEndpointAsync("Main", CloudTestData.MainUrl, "m2", "");
 
         Assert.Null(f.Vm.Form);
-        Assert.Equal("m2", f.Last.Cloud.Endpoints.Single(endpoint => endpoint.Id == "main").Model);
+        Assert.Equal(["m", "m2"], f.Last.Cloud.Endpoints.Single(endpoint => endpoint.Id == "main").ManualModels);
         await f.Secrets.DidNotReceiveWithAnyArgs().SetSecretAsync(default!, default!, TestContext.Current.CancellationToken);
     }
 
@@ -443,12 +445,12 @@ public class SettingsViewModelTests
         var f = new Fixture(CloudTestData.WithEndpoints(), storedKey: "sk");
         await f.Vm.InitializeAsync();
 
-        f.Vm.SelectCloudEndpoint(CloudStep.Translate, "main");
-        Assert.Equal(new PendingCloudConsent(CloudStep.Translate, "main", null), f.Vm.PendingConsent);
+        f.Vm.SelectCloudModel(CloudStep.Translate, "main", "m");
+        Assert.Equal(new PendingCloudConsent(CloudStep.Translate, "main", "m", null), f.Vm.PendingConsent);
         f.Vm.AnswerConsent(allow: true);
 
-        f.Vm.SelectCloudEndpoint(CloudStep.Clean, "other");
-        Assert.Equal(new PendingCloudConsent(CloudStep.Clean, "other", null), f.Vm.PendingConsent);
+        f.Vm.SelectCloudModel(CloudStep.Clean, "other", "o");
+        Assert.Equal(new PendingCloudConsent(CloudStep.Clean, "other", "o", null), f.Vm.PendingConsent);
         f.Vm.AnswerConsent(allow: true);
 
         Assert.Equal("main", f.Last.Cloud.TranslatorEndpointId);
@@ -463,16 +465,16 @@ public class SettingsViewModelTests
         var f = new Fixture(CloudTestData.WithEndpoints(translate: true), storedKey: "sk");
         await f.Vm.InitializeAsync();
 
-        f.Vm.SelectCloudEndpoint(CloudStep.Translate, "other");
+        f.Vm.SelectCloudModel(CloudStep.Translate, "other", "o");
 
-        Assert.Equal(new PendingCloudConsent(CloudStep.Translate, "other", "main"), f.Vm.PendingConsent);
+        Assert.Equal(new PendingCloudConsent(CloudStep.Translate, "other", "o", "main"), f.Vm.PendingConsent);
         Assert.Empty(f.Saved);
 
         f.Vm.AnswerConsent(allow: false);
         Assert.Null(f.Vm.PendingConsent);
         Assert.Empty(f.Saved);
 
-        f.Vm.SelectCloudEndpoint(CloudStep.Translate, "other");
+        f.Vm.SelectCloudModel(CloudStep.Translate, "other", "o");
         f.Vm.AnswerConsent(allow: true);
         Assert.Equal("other", f.Last.Cloud.TranslatorEndpointId);
         Assert.True(f.Last.Cloud.Translate);
@@ -484,7 +486,7 @@ public class SettingsViewModelTests
         var f = new Fixture(CloudTestData.WithEndpoints(translate: true), storedKey: null);
         await f.Vm.InitializeAsync();
 
-        f.Vm.SelectCloudEndpoint(CloudStep.Translate, "other");
+        f.Vm.SelectCloudModel(CloudStep.Translate, "other", "o");
 
         Assert.Null(f.Vm.PendingConsent);
         Assert.True(f.Vm.CloudInvalid);
@@ -558,7 +560,7 @@ public class SettingsViewModelTests
         await f.Vm.InitializeAsync();
 
         Assert.True(f.Vm.Endpoints[0].HasKey);
-        Assert.True(f.Vm.TryApplyCloudEndpoint(CloudStep.Translate, "main"));
+        Assert.True(f.Vm.TryApplyCloudModel(CloudStep.Translate, "main", "m"));
         Assert.True(f.Last.Cloud.Translate);
     }
 
@@ -704,9 +706,9 @@ public class SettingsViewModelTests
     {
         var f = await ConfiguredCloudAsync();
 
-        f.Vm.SelectCloudEndpoint(CloudStep.Clean, "main");
+        f.Vm.SelectCloudModel(CloudStep.Clean, "main", "m");
 
-        Assert.Equal(new PendingCloudConsent(CloudStep.Clean, "main", null), f.Vm.PendingConsent);
+        Assert.Equal(new PendingCloudConsent(CloudStep.Clean, "main", "m", null), f.Vm.PendingConsent);
         Assert.False(f.Vm.CloudClean);
         Assert.Empty(f.Saved);
     }
@@ -715,7 +717,7 @@ public class SettingsViewModelTests
     public async Task Consenting_TurnsOnlyThatStepOn()
     {
         var f = await ConfiguredCloudAsync();
-        f.Vm.SelectCloudEndpoint(CloudStep.Translate, "main");
+        f.Vm.SelectCloudModel(CloudStep.Translate, "main", "m");
 
         f.Vm.AnswerConsent(allow: true);
 
@@ -729,7 +731,7 @@ public class SettingsViewModelTests
     public async Task RefusingTheConsent_LeavesTheStepOff()
     {
         var f = await ConfiguredCloudAsync();
-        f.Vm.SelectCloudEndpoint(CloudStep.Translate, "main");
+        f.Vm.SelectCloudModel(CloudStep.Translate, "main", "m");
 
         f.Vm.AnswerConsent(allow: false);
 
@@ -743,7 +745,7 @@ public class SettingsViewModelTests
     {
         var f = new Fixture(CloudTestData.WithEndpoints(), storedKey: null);
 
-        f.Vm.SelectCloudEndpoint(CloudStep.Translate, "main");
+        f.Vm.SelectCloudModel(CloudStep.Translate, "main", "m");
 
         Assert.Null(f.Vm.PendingConsent);
         Assert.False(f.Vm.CloudTranslate);
@@ -768,7 +770,7 @@ public class SettingsViewModelTests
         var f = new Fixture(CloudTestData.WithEndpoints(translate: true), storedKey: "sk");
         await f.Vm.InitializeAsync();
 
-        f.Vm.SelectCloudEndpoint(CloudStep.Translate, "main");
+        f.Vm.SelectCloudModel(CloudStep.Translate, "main", "m");
 
         Assert.Null(f.Vm.PendingConsent);
     }
@@ -809,7 +811,7 @@ public class SettingsViewModelTests
         Assert.Equal("", f.Last.Cloud.TranslatorEndpointId);
 
         // Re-enable cloud translation, then verify the idle local model can also be deleted from disk.
-        f.Vm.SelectCloudEndpoint(CloudStep.Translate, "main");
+        f.Vm.SelectCloudModel(CloudStep.Translate, "main", "m");
         f.Vm.AnswerConsent(allow: true);
         Assert.True(await f.Vm.DeleteModelAsync(ModelCatalog.TranslatorFast.Id));
     }

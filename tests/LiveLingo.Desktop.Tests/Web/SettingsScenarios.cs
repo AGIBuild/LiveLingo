@@ -1,3 +1,4 @@
+using LiveLingo.Core.Cloud;
 using LiveLingo.Core.Models;
 using LiveLingo.Core.Translation;
 using LiveLingo.Desktop.Composer;
@@ -62,10 +63,10 @@ internal static class SettingsScenarios
             ]
         }),
         ["settings-cloud"] = () => Open("models", m => m.Cloud = CloudTestData.WithEndpoints(translatorId: "main", cleanerId: "main").Cloud, key: "sk-stored", modelsTab: "translator"),
-        ["settings-consent"] = () => Open("models", Cloud, key: "sk-stored", modelsTab: "cleaner", then: f => f.Vm.SelectCloudEndpoint(CloudStep.Clean, "main")),
-        ["settings-speech-consent"] = () => Open("models", Cloud, key: "sk-stored", modelsTab: "speech", then: f => f.Vm.SelectCloudEndpoint(CloudStep.Speech, "main")),
+        ["settings-consent"] = () => Open("models", Cloud, key: "sk-stored", modelsTab: "cleaner", then: f => f.Vm.SelectCloudModel(CloudStep.Clean, "main", "m")),
+        ["settings-speech-consent"] = () => Open("models", Cloud, key: "sk-stored", modelsTab: "speech", then: f => f.Vm.SelectCloudModel(CloudStep.Speech, "main", "m")),
         ["settings-speech-endpoint-add"] = () => Open("models", modelsTab: "speech", then: f => f.Vm.OpenEndpointForm(null)),
-        ["settings-cloud-invalid"] = () => Open("models", m => m.Cloud = CloudTestData.WithEndpoints().Cloud, key: null, modelsTab: "translator", then: f => f.Vm.SelectCloudEndpoint(CloudStep.Translate, "main")),
+        ["settings-cloud-invalid"] = () => Open("models", m => m.Cloud = CloudTestData.WithEndpoints().Cloud, key: null, modelsTab: "translator", then: f => f.Vm.SelectCloudModel(CloudStep.Translate, "main", "m")),
         ["settings-endpoint-add"] = () => Open("models", modelsTab: "translator", then: f => f.Vm.OpenEndpointForm(null)),
         ["settings-endpoint-edit"] = () => Open("models", Cloud, key: "sk-stored", modelsTab: "translator", then: f => f.Vm.OpenEndpointForm("main")),
         ["settings-endpoint-error"] = () => Open("models", Cloud, key: "sk-stored", modelsTab: "translator", then: f =>
@@ -79,8 +80,18 @@ internal static class SettingsScenarios
             key: "sk-stored",
             modelsTab: "translator",
             before: f => f.Models.ListInstalled().Returns([Legacy(ModelCatalog.TranslatorFast.Id, ModelCatalog.TranslatorFast.SizeBytes)]),
-            then: f => f.Vm.SelectCloudEndpoint(CloudStep.Translate, "other")),
+            then: f => f.Vm.SelectCloudModel(CloudStep.Translate, "other", "o")),
         ["settings-endpoint-delete"] = () => Open("models", Cloud, key: "sk-stored", modelsTab: "translator", then: f => f.Vm.DeleteEndpoint("main")),
+        ["settings-bailian"] = () => Open("models", Bailian, key: "sk-stored", modelsTab: "cleaner", before: ProbeReturns(BailianListed), then: Check),
+        ["settings-bailian-speech"] = () => Open("models", Bailian, key: "sk-stored", modelsTab: "speech", before: ProbeReturns(BailianListed), then: Check),
+        ["settings-bailian-unauthorized"] = () => Open("models", Bailian, key: "sk-stored", modelsTab: "cleaner",
+            before: ProbeReturns(new CloudProbeResult(CloudProbeStatus.Unauthorized, [], 0)), then: Check),
+        ["settings-bailian-edit"] = () => Open("models", Bailian, key: "sk-stored", modelsTab: "cleaner", before: ProbeReturns(BailianListed), then: f => f.Vm.OpenEndpointForm("bl")),
+        ["settings-bailian-form"] = () => Open("models", Bailian, key: "sk-stored", modelsTab: "cleaner", before: ProbeReturns(BailianListed), then: f =>
+        {
+            f.Vm.OpenEndpointForm(null);
+            f.Vm.CheckFormAsync("https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "sk-typed").GetAwaiter().GetResult();
+        }),
         ["settings-diagnostics"] = () => Open("about", model: m =>
         {
             Cloud(m);
@@ -148,6 +159,46 @@ internal static class SettingsScenarios
             modelsTab) with { Rev = 1 };
 
     private static void Cloud(SettingsModel model) => model.Cloud = CloudTestData.WithEndpoints(translate: true).Cloud;
+
+    // Fixed instants without a zone: the shown date is the same wherever the tests run.
+    private static ProviderModel Listed(string id, string published, string price, params string[] caps) =>
+        new(id, caps, DateTime.Parse(published, System.Globalization.CultureInfo.InvariantCulture), decimal.Parse(price, System.Globalization.CultureInfo.InvariantCulture), null, null, 1_000_000);
+
+    private static readonly CloudProbeResult BailianListed = new(
+        CloudProbeStatus.Ok,
+        [
+            Listed("qwen4-max", "2026-11-16", "2.5", "TG"),
+            Listed("qwen3.8-flash", "2026-08-20", "0.4", "TG"),
+            Listed("qwen3.8-max", "2026-08-02", "2", "TG"),
+            Listed("qwen3.8-max-0902", "2026-09-02", "2", "TG"),
+            new("qwen-audio-3.1-asr-flash", ["ASR"], new DateTime(2026, 9, 10), null, null, 0.00022m, null),
+            new("qwen-audio-3.0-asr-flash-filetrans", ["ASR"], new DateTime(2026, 7, 30), null, null, 0.00022m, null)
+        ],
+        6);
+
+    private static void Bailian(SettingsModel model)
+    {
+        model.Cloud.Endpoints =
+        [
+            new CloudEndpoint
+            {
+                Id = "bl",
+                Name = "百炼",
+                BaseUrl = "https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+                SecretId = CloudTestData.SecretId("bl"),
+                ManualModels = ["qwen-turbo"]
+            }
+        ];
+        model.Cloud.CleanerEndpointId = "bl";
+        model.Cloud.CleanerModel = "qwen3.8-flash";
+        model.Cloud.SpeechEndpointId = "bl";
+        model.Cloud.SpeechModel = "qwen-audio-3.1-asr-flash-message";
+    }
+
+    private static Action<SettingsViewModelTests.Fixture> ProbeReturns(CloudProbeResult result) =>
+        f => f.Probe.ProbeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(result);
+
+    private static void Check(SettingsViewModelTests.Fixture f) => f.Vm.CheckEndpointsAsync(null).GetAwaiter().GetResult();
 
     private static InstalledModel Legacy(string id, long bytes) =>
         new(id, id, "/models/" + id, bytes, ModelType.Translation, DateTime.UnixEpoch);

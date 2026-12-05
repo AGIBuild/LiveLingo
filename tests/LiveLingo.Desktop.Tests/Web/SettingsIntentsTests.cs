@@ -150,15 +150,15 @@ public sealed class SettingsIntentsTests
         var rig = new Rig(ConfiguredCloud(), storedKey: "sk");
         await rig.Vm.InitializeAsync();
 
-        rig.Do(new SelectCloudModelIntent(CloudStep.Translate, "main") { V = 1 });
-        Assert.Equal(new PendingCloudConsent(CloudStep.Translate, "main", null), rig.Vm.PendingConsent);
+        rig.Do(new SelectCloudModelIntent(CloudStep.Translate, "main", "m") { V = 1 });
+        Assert.Equal(new PendingCloudConsent(CloudStep.Translate, "main", "m", null), rig.Vm.PendingConsent);
         Assert.False(rig.Vm.CloudTranslate);
 
         rig.Do(new ConsentIntent(Allow: true) { V = 1 });
         Assert.Null(rig.Vm.PendingConsent);
         Assert.Equal("main", rig.F.Last.Cloud.TranslatorEndpointId);
 
-        rig.Do(new SelectCloudModelIntent(CloudStep.Clean, "other") { V = 1 });
+        rig.Do(new SelectCloudModelIntent(CloudStep.Clean, "other", "o") { V = 1 });
         rig.Do(new ConsentIntent(Allow: true) { V = 1 });
         Assert.Equal("other", rig.F.Last.Cloud.CleanerEndpointId);
 
@@ -183,7 +183,7 @@ public sealed class SettingsIntentsTests
         var saved = Assert.Single(rig.F.Last.Cloud.Endpoints);
         await rig.F.Secrets.Received(1).SetSecretAsync(saved.SecretId, "sk-typed", Arg.Any<CancellationToken>());
         Assert.Null(rig.Vm.Form);
-        Assert.Equal("gpt-deploy", saved.Model);
+        Assert.Equal(["gpt-deploy"], saved.ManualModels);
         Assert.DoesNotContain(rig.Log.Lines, line => line.Contains("sk-typed", StringComparison.Ordinal));
     }
 

@@ -1,5 +1,6 @@
 using LiveLingo.Core.Inference;
 using LiveLingo.Core.LocalHost;
+using Microsoft.Extensions.Logging;
 
 namespace LiveLingo.Core.Cloud;
 
@@ -35,18 +36,23 @@ public sealed class RoutedChatClient(
     HttpClient http,
     ModelUsage? usage = null,
     ILocalHostRoutes? localHostRoutes = null,
-    LocalHostRegistry? localHosts = null) : IChatCompletionClient
+    LocalHostRegistry? localHosts = null,
+    ILogger<RoutedChatClient>? logger = null) : IChatCompletionClient
 {
     public async Task<ChatCompletion> CompleteAsync(ChatRequest request, CancellationToken ct)
     {
         var route = await routes.GetAsync(role, ct).ConfigureAwait(false);
         if (route is not null)
         {
-            var cloud = new OpenAiChatClient(http, route.Endpoint, route.Model, route.ApiKey, sendProviderExtras: false);
+            var cloud = new OpenAiChatClient(http, route.Endpoint, route.Model, route.ApiKey, sendProviderExtras: false, requestFields: route.RequestFields);
             usage?.Report(role, route.Model, cloud: true, confirmed: false, endpoint: route.Name);
             var completion = await cloud.CompleteAsync(request, ct).ConfigureAwait(false);
             if (completion.Model is { } served)
                 usage?.Report(role, served, cloud: true, confirmed: true, endpoint: route.Name);
+            // Timings only: where a slow answer went (waiting, thinking, writing). Never the text.
+            logger?.LogInformation(
+                "Cloud {Role} {Model} at {Host}: first word {FirstMs:F0} ms, done {TotalMs:F0} ms, {Output} tokens ({Reasoning} thinking)",
+                role, route.Model, route.Endpoint.Host, completion.FirstVisibleMs, completion.TotalMs, completion.OutputTokens, completion.ReasoningTokens);
             return completion;
         }
 

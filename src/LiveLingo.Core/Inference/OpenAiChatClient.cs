@@ -17,7 +17,8 @@ public sealed class OpenAiChatClient(
     string? model = null,
     string? bearerToken = null,
     bool sendProviderExtras = true,
-    bool connectionClose = true) : IChatCompletionClient
+    bool connectionClose = true,
+    IReadOnlyDictionary<string, object>? requestFields = null) : IChatCompletionClient
 {
     public async Task<ChatCompletion> CompleteAsync(ChatRequest request, CancellationToken ct)
     {
@@ -35,6 +36,8 @@ public sealed class OpenAiChatClient(
         };
         if (model is not null)
             payload["model"] = model;
+        foreach (var (field, value) in requestFields ?? new Dictionary<string, object>())
+            payload[field] = value;
         using var message = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
@@ -51,6 +54,7 @@ public sealed class OpenAiChatClient(
         var text = new StringBuilder();
         double? firstVisibleMs = null;
         var outputTokens = 0;
+        var reasoningTokens = 0;
         string? finish = null;
         string? reportedModel = null;
         var done = false;
@@ -73,9 +77,14 @@ public sealed class OpenAiChatClient(
                 reportedModel = identity;
             if (root.TryGetProperty("error", out var error))
                 throw new InvalidDataException("Inference server error: " + error);
-            if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object
-                && usage.TryGetProperty("completion_tokens", out var tokens))
-                outputTokens = tokens.GetInt32();
+            if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+            {
+                if (usage.TryGetProperty("completion_tokens", out var tokens))
+                    outputTokens = tokens.GetInt32();
+                if (usage.TryGetProperty("completion_tokens_details", out var details) && details.ValueKind == JsonValueKind.Object
+                    && details.TryGetProperty("reasoning_tokens", out var thinking) && thinking.ValueKind == JsonValueKind.Number)
+                    reasoningTokens = thinking.GetInt32();
+            }
             if (!root.TryGetProperty("choices", out var choices) || choices.GetArrayLength() == 0)
                 continue;
 
@@ -95,7 +104,7 @@ public sealed class OpenAiChatClient(
         if (!done || finish != "stop" || firstVisibleMs is null)
             throw new InvalidDataException($"Incomplete completion stream: done={done}, finish={finish ?? "missing"}.");
 
-        return new ChatCompletion(text.ToString().Trim(), firstVisibleMs.Value, clock.Elapsed.TotalMilliseconds, outputTokens, reportedModel);
+        return new ChatCompletion(text.ToString().Trim(), firstVisibleMs.Value, clock.Elapsed.TotalMilliseconds, outputTokens, reportedModel, reasoningTokens);
     }
 
     public async Task WarmPromptAsync(

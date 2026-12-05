@@ -277,7 +277,7 @@ public partial class App : Application
         var customPolishPrompt = presets.First(p => p.Id == PolishPresets.NaturalId).IsCustomized;
         var speechNativeClean = settings.Composer.CleanupEnabled
             && !customPolishPrompt
-            && SpeechCloudRoute.SupportsNativePolishForModel(settings.Cloud.SpeechEndpoint?.Model);
+            && SpeechCloudRoute.SupportsNativePolishForModel(settings.Cloud.Speech ? settings.Cloud.SpeechModel : null);
         var options = new ComposerOptions(
             settings.Cloud.Translate, settings.Cloud.Clean,
             Enum.Parse<CommitKey>(settings.Composer.CommitKey), settings.Appearance.Animations, settings.Appearance.Theme,
@@ -395,7 +395,8 @@ public partial class App : Application
             services.GetRequiredService<IModelManager>(), _recentDrafts, services.GetRequiredService<IPlatformServices>().Microphone,
             services.GetRequiredService<ComposerPreferences>(),
             services.GetRequiredService<ModelSelectionCoordinator>(),
-            services.GetRequiredService<LocalHostCoordinator>());
+            services.GetRequiredService<LocalHostCoordinator>(),
+            services.GetRequiredService<ICloudModelProbe>());
         _settingsWindow = new SettingsWindow(
             vm, new SettingsTexts(services.GetRequiredService<ILocalizationService>()), section,
             _updates, services.GetRequiredService<IPlatformServices>().OpenUrl,
@@ -432,7 +433,7 @@ public partial class App : Application
         var customNatural = presets.First(p => p.Id == PolishPresets.NaturalId).IsCustomized;
         var speechNativeClean = settings.Composer.CleanupEnabled
             && !customNatural
-            && SpeechCloudRoute.SupportsNativePolishForModel(settings.Cloud.SpeechEndpoint?.Model);
+            && SpeechCloudRoute.SupportsNativePolishForModel(settings.Cloud.Speech ? settings.Cloud.SpeechModel : null);
         _activePolish?.UpdatePresets(presets);
         _composer?.UpdatePresets(presets);
         _composer?.UpdateModelPlan(ComposerModelPlan.Create(

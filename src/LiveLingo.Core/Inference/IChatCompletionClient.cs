@@ -12,7 +12,9 @@ public sealed record ChatRequest(
     string? System = null,
     Action<string>? OnDelta = null);
 
-public sealed record ChatCompletion(string Text, double FirstVisibleMs, double TotalMs, int OutputTokens, string? Model = null);
+/// <param name="ReasoningTokens">Part of <paramref name="OutputTokens"/> the model spent thinking before the visible text; 0 when the server does not say.</param>
+public sealed record ChatCompletion(
+    string Text, double FirstVisibleMs, double TotalMs, int OutputTokens, string? Model = null, int ReasoningTokens = 0);
 
 /// <summary>Streams one chat completion from an OpenAI-compatible endpoint (local llama-server or cloud) and returns the full text.</summary>
 public interface IChatCompletionClient

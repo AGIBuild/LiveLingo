@@ -45,5 +45,15 @@ public sealed record CloudRoute
         };
     }
 
+    /// <summary>
+    /// Fields added to every request. Cleanup, polish and translation are answers, not reasoning: Bailian's newer hybrid
+    /// models think first by default, which costs tens of seconds before the first visible word. The field is Bailian's
+    /// own, so no other service receives it, and a model that only thinks (its name says so) rejects the switch.
+    /// </summary>
+    public IReadOnlyDictionary<string, object> RequestFields =>
+        BailianRegions.Of(Endpoint.ToString()) is not null && !Model.Contains("thinking", StringComparison.OrdinalIgnoreCase)
+            ? new Dictionary<string, object> { ["enable_thinking"] = false }
+            : new Dictionary<string, object>();
+
     public override string ToString() => $"CloudRoute {{ Endpoint = {Endpoint}, Model = {Model} }}";
 }

@@ -60,8 +60,12 @@ public sealed class SettingsTexts(ILocalizationService loc)
         "cloud.apiKey", "cloud.apiKey.desc",
         "cloud.keyStored", "cloud.invalid",
         "cloud.edit", "cloud.delete", "cloud.keySaved", "cloud.keyMissing",
-        "cloud.name", "cloud.name.example", "cloud.speech.name.example",
-        "cloud.preset.qwenAsrHint", "cloud.preset.qwenAsr",
+        "cloud.name", "cloud.name.example",
+        "cloud.provider", "cloud.provider.bailian", "cloud.provider.custom", "cloud.region", "cloud.region.hint", "cloud.currencyNote",
+        "cloud.rec", "cloud.unlisted", "cloud.manual", "cloud.snapshot", "cloud.others",
+        "cloud.addModel", "cloud.addModel.placeholder", "cloud.addModel.submit", "cloud.removeModel",
+        "cloud.modelError.empty", "cloud.modelError.speechunsupported",
+        "cloud.recheck", "cloud.quota", "cloud.quota.open", "cloud.noModels",
         "cloud.form.add", "cloud.form.edit", "cloud.form.save", "cloud.form.create", "cloud.form.cancel",
         "cloud.error.nameMissing", "cloud.error.nameTaken", "cloud.error.urlInvalid", "cloud.error.modelMissing", "cloud.error.keyMissing",
         "cloud.delete.title", "cloud.delete.body", "cloud.delete.steps", "cloud.delete.keep", "cloud.delete.confirm",
@@ -369,6 +373,47 @@ public sealed class SettingsTexts(ILocalizationService loc)
         if (usedForTranslate)
             list.Add(loc.T("settings.cloud.translate"));
         return list.Count == 0 ? null : string.Join(loc.T("settings.cloud.stepJoin"), list);
+    }
+
+    public string RegionLabel(string regionId) => loc.T("settings.cloud.region." + regionId);
+
+    public string CloudCheckText(EndpointCheck check) => check.State switch
+    {
+        EndpointCheckState.Checking => loc.T("settings.cloud.check.checking"),
+        EndpointCheckState.Ok => loc.T("settings.cloud.check.ok", check.Total),
+        EndpointCheckState.Unauthorized => loc.T("settings.cloud.check.unauthorized"),
+        EndpointCheckState.Unreachable => loc.T("settings.cloud.check.unreachable"),
+        EndpointCheckState.Failed => loc.T("settings.cloud.check.failed"),
+        _ => loc.T("settings.cloud.check.unchecked")
+    };
+
+    /// <summary>
+    /// The price, context and date line of a listed model. The list names no currency: a domestic (cn-beijing) key is billed
+    /// in yuan, every other region shows the bare number and the page says the console decides.
+    /// </summary>
+    public string? CloudModelMeta(ProviderModel? model, bool domestic)
+    {
+        if (model is null)
+            return null;
+
+        var currency = domestic ? "¥" : "";
+        static string Number(decimal value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+        var parts = new List<string>(3);
+        if (model.PricePerSecond is { } second)
+            parts.Add(loc.T("settings.cloud.meta.second", currency + Number(second), currency + Number(Math.Round(second * 3600, 2))));
+        else if (model.InputPrice is { } input && model.OutputPrice is { } output)
+            parts.Add(loc.T("settings.cloud.meta.tokens", currency + Number(input), currency + Number(output)));
+        if (model.ContextWindow is { } context and > 0)
+        {
+            parts.Add(loc.T(
+                "settings.cloud.meta.context",
+                context >= 1_000_000
+                    ? (context / 1_000_000d).ToString("0.#", CultureInfo.InvariantCulture) + "M"
+                    : Math.Max(1, (int)Math.Round(context / 1024d)).ToString(CultureInfo.InvariantCulture) + "K"));
+        }
+        if (model.Published is { } date)
+            parts.Add(date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        return parts.Count == 0 ? null : string.Join(" · ", parts);
     }
 
     public string CatalogArtifactName(ModelDescriptor descriptor) => descriptor.Profile is not null

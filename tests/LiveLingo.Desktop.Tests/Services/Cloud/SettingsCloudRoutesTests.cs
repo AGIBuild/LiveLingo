@@ -44,6 +44,7 @@ public class SettingsCloudRoutesTests
         model.Cloud.Endpoints.Add(CloudTestData.Endpoint(
             "bailian", "百炼", "https://dashscope.aliyuncs.com/api/v1", "qwen-audio-3.1-asr-flash-message"));
         model.Cloud.SpeechEndpointId = "bailian";
+        model.Cloud.SpeechModel = "qwen-audio-3.1-asr-flash-message";
         // Reuse secret "a"'s SecretId to avoid extra setup, or set bailian's SecretId.
         model.Cloud.Endpoints[^1].SecretId = CloudTestData.SecretId("a");
 
@@ -61,6 +62,7 @@ public class SettingsCloudRoutesTests
     {
         var (routes, model, _) = Create();
         model.Cloud.TranslatorEndpointId = "a";
+        model.Cloud.TranslatorModel = "gpt-4.1-mini";
 
         var translator = await routes.GetAsync(InferenceRole.Translator, CancellationToken.None);
 
@@ -75,7 +77,9 @@ public class SettingsCloudRoutesTests
     {
         var (routes, model, _) = Create();
         model.Cloud.TranslatorEndpointId = "a";
+        model.Cloud.TranslatorModel = "gpt-4.1-mini";
         model.Cloud.CleanerEndpointId = "b";
+        model.Cloud.CleanerModel = "other-model";
 
         var translator = await routes.GetAsync(InferenceRole.Translator, CancellationToken.None);
         var cleaner = await routes.GetAsync(InferenceRole.Cleaner, CancellationToken.None);
@@ -90,6 +94,7 @@ public class SettingsCloudRoutesTests
     {
         var (routes, model, _) = Create(key: null);
         model.Cloud.TranslatorEndpointId = "a";
+        model.Cloud.TranslatorModel = "gpt-4.1-mini";
 
         var ex = await Assert.ThrowsAsync<CloudNotConfiguredException>(
             () => routes.GetAsync(InferenceRole.Translator, CancellationToken.None));
@@ -102,6 +107,7 @@ public class SettingsCloudRoutesTests
     {
         var (routes, model, _) = Create();
         model.Cloud.TranslatorEndpointId = "a";
+        model.Cloud.TranslatorModel = "gpt-4.1-mini";
         model.Cloud.Endpoints[0].BaseUrl = "http://not-secure.example.com/v1";
 
         await Assert.ThrowsAsync<CloudNotConfiguredException>(
@@ -128,6 +134,7 @@ public class SettingsCloudRoutesTests
         Assert.Null(await routes.GetAsync(InferenceRole.Translator, CancellationToken.None));
 
         model.Cloud.TranslatorEndpointId = "a";
+        model.Cloud.TranslatorModel = "gpt-4.1-mini";
         Assert.NotNull(await routes.GetAsync(InferenceRole.Translator, CancellationToken.None));
 
         model.Cloud.TranslatorEndpointId = "";

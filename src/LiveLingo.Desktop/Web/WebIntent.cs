@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using LiveLingo.Core.Cloud;
 using LiveLingo.Core.Inference;
 using LiveLingo.Core.LocalHost;
 using LiveLingo.Core.Models;
@@ -56,6 +57,11 @@ namespace LiveLingo.Desktop.Web;
 [JsonDerivedType(typeof(AddCorrectionIntent), "addCorrection")]
 [JsonDerivedType(typeof(RemoveCorrectionIntent), "removeCorrection")]
 [JsonDerivedType(typeof(SelectCloudModelIntent), "selectCloudModel")]
+[JsonDerivedType(typeof(AddCloudModelIntent), "addCloudModel")]
+[JsonDerivedType(typeof(RemoveCloudModelIntent), "removeCloudModel")]
+[JsonDerivedType(typeof(CheckEndpointFormIntent), "checkEndpointForm")]
+[JsonDerivedType(typeof(CheckEndpointsIntent), "checkEndpoints")]
+[JsonDerivedType(typeof(OpenCloudConsoleIntent), "openCloudConsole")]
 [JsonDerivedType(typeof(UseLocalStageIntent), "useLocalStage")]
 [JsonDerivedType(typeof(DisableAllCloudIntent), "disableAllCloud")]
 [JsonDerivedType(typeof(ConsentIntent), "consent")]
@@ -115,6 +121,8 @@ internal abstract record WebIntent
     protected static bool IsModelsTab(string value) => ModelsTabs.Contains(value);
 
     protected static bool IsEndpointId(string value) => value.Length is >= 1 and <= 64;
+
+    protected static bool IsCloudModelName(string value) => value.Length is >= 1 and <= 256;
 
     protected static bool IsPresetId(string value) =>
         value.Length is >= 1 and <= 64 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
@@ -362,9 +370,41 @@ internal sealed record RemoveCorrectionIntent(int Index) : WebIntent
     protected override bool IsValid => IsIndex(Index);
 }
 
-internal sealed record SelectCloudModelIntent(CloudStep Step, string EndpointId) : WebIntent
+internal sealed record SelectCloudModelIntent(CloudStep Step, string EndpointId, string Model) : WebIntent
 {
-    protected override bool IsValid => IsEndpointId(EndpointId);
+    protected override bool IsValid => IsEndpointId(EndpointId) && IsCloudModelName(Model);
+}
+
+/// <summary>A model name typed in because the provider's list lacks it. Whether the name is usable is the view model's call.</summary>
+internal sealed record AddCloudModelIntent(CloudStep Step, string EndpointId, string Model) : WebIntent
+{
+    // An empty name is the view model's to refuse: the page shows the reason.
+    protected override bool IsValid => IsEndpointId(EndpointId) && Model.Length <= 256;
+}
+
+internal sealed record RemoveCloudModelIntent(string EndpointId, string Model) : WebIntent
+{
+    protected override bool IsValid => IsEndpointId(EndpointId) && IsCloudModelName(Model);
+}
+
+/// <summary>Checks the key typed into the open endpoint form; an empty key means the stored one of the endpoint being edited. The key crosses here and never appears in a snapshot or log.</summary>
+internal sealed record CheckEndpointFormIntent(string BaseUrl, string ApiKey) : WebIntent
+{
+    protected override bool IsValid => BaseUrl.Length <= 2_048 && ApiKey.Length <= 4_096;
+
+    public override string ToString() => nameof(CheckEndpointFormIntent);
+}
+
+/// <summary>Checks one saved endpoint again, or (no id) the ones not checked since the window opened.</summary>
+internal sealed record CheckEndpointsIntent(string? Id) : WebIntent
+{
+    protected override bool IsValid => Id is null || IsEndpointId(Id);
+}
+
+/// <summary>Opens the console of a Bailian region; the address comes from the region table, never from the page.</summary>
+internal sealed record OpenCloudConsoleIntent(string RegionId) : WebIntent
+{
+    protected override bool IsValid => BailianRegions.ById(RegionId) is not null;
 }
 
 internal sealed record UseLocalStageIntent(CloudStep Step) : WebIntent;

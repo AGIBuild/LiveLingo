@@ -4,6 +4,35 @@
   const esc = s => String(s ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
   const ic = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
+  /* Alibaba Bailian regions: a key only works in the region it was issued for (wrong region = 401). Illustrative data. */
+  const BAILIAN_REGIONS = [
+    { id: "cn-beijing", label: "中国内地（北京）", host: "dashscope.aliyuncs.com" },
+    { id: "singapore", label: "新加坡（国际）", host: "dashscope-intl.aliyuncs.com" },
+    { id: "hongkong", label: "中国香港", host: "cn-hongkong.dashscope.aliyuncs.com" },
+    { id: "us", label: "美国（弗吉尼亚）", host: "dashscope-us.aliyuncs.com" }
+  ];
+  /* Text models below are real entries from GET /api/v1/models (price = per million tokens, context in tokens, date =
+     published_time). ASR entries are the ids the app already uses; their price/ctx are not in the sample. `rec` = stages the
+     recommendation rule picked; `lastError` mimics a quota error remembered from a real call (the list API has no balance). */
+  const BAILIAN_MODELS = [
+    /* Speech: the selectable set is the app's own supported-model table (owned by Core), enriched from the live list.
+       `listed: false` = supported by the app and callable, but missing from the provider's list (verified by the user). */
+    { id: "qwen-audio-3.1-asr-flash-message", label: "qwen-audio-3.1-asr-flash-message", kind: "asr", rec: ["speech"], tag: "流式听写 · 原生润色", listed: false, desc: "WebSocket 流式上屏，支持热词、上下文更新与原生润色，听写首选。" },
+    { id: "qwen-audio-3.1-asr-flash", label: "qwen-audio-3.1-asr-flash", kind: "asr", tag: "整段识别", desc: "HTTPS 整段识别，适合导入录音；不能边说边出字。", price: { in: 0.8, out: 2.7 }, published: "2026-09-10" },
+    { id: "qwen-audio-3.0-asr-flash-streaming", label: "qwen-audio-3.0-asr-flash-streaming", kind: "asr", tag: "流式", desc: "上一代流式识别：边说边出字，无原生润色。", price: { perSec: 0.00033 }, published: "2026-07-30" },
+    { id: "qwen-audio-3.0-asr-flash", label: "qwen-audio-3.0-asr-flash", kind: "asr", tag: "整段识别", desc: "上一代整段识别，5 分钟内音频。", price: { perSec: 0.00022 }, published: "2026-07-30" },
+    { id: "fun-asr-realtime", label: "fun-asr-realtime", kind: "asr", tag: "流式", desc: "Fun-ASR 实时版：中英文自由切换、多地区方言。", price: { perSec: 0.00033 }, published: "2025-09-23" },
+    { id: "qwen3.8-flash", label: "qwen3.8-flash", kind: "text", rec: ["cleaner", "translator"], tag: "低延迟 · 低价", desc: "响应快、成本低，适合口语顺句、去口头语与短文本翻译。", price: { in: 0.8, out: 2.7 }, ctx: "1M", published: "2026-08-25" },
+    { id: "qwen4-max", label: "qwen4-max", kind: "text", rec: ["translator"], tag: "质量优先", desc: "新一代旗舰，质量最高；输入价约为 flash 的 12 倍，翻译质量要求高时选用。", price: { in: 10, out: 30 }, ctx: "1M", published: "2026-11-16" },
+    { id: "qwen4-35b-a3b", label: "qwen4-35b-a3b", kind: "text", tag: "开源 MoE", desc: "稀疏 MoE，每步激活约 30 亿参数，价格最低；刚发布，口语整理表现待验证。", price: { in: 0.4, out: 2.4 }, ctx: "1M", published: "2026-12-04" },
+    { id: "qwen3.8-max", label: "qwen3.8-max", kind: "text", desc: "上一代旗舰；已有更新的 qwen4-max。", price: { in: 12, out: 36 }, ctx: "1M", published: "2026-08-02", lastError: { kind: "quota", at: "昨天 14:20" } },
+    { id: "qwen3.8-max-0902", label: "qwen3.8-max-0902", kind: "text", snapshot: true, desc: "qwen3.8-max 在 2026-09-02 的快照，效果固定，不随主版本更新。", price: { in: 12, out: 36 }, ctx: "1M", published: "2026-09-01" }
+  ];
+  const BAILIAN_TOTAL = 118; // total models the provider lists; the rest are filtered out by capability
+  const BAILIAN_ASR_TOTAL = 16; // recognition models in the list; the app supports only some (file-transcription ones are hidden)
+  /* Prototype mirror of Core's speech model resolver (SpeechCloudRoute.ResolveModel). The real rule lives in Core only. */
+  const SPEECH_SUPPORTED = /^(qwen-audio-|fun-asr-realtime|fun-asr-flash-8k-realtime|paraformer-realtime)/i;
+
   const BUILTIN_PRESETS = [
     {
       id: "ai-task",
@@ -298,36 +327,42 @@
           models: []
         }
       ],
-      cloudEndpoints: {
-        speech: [
-          {
-            id: "cloud-qwen-asr",
-            name: "通义百炼 · Qwen-Audio-3.1-ASR",
-            url: "https://dashscope.aliyuncs.com/api/v1",
-            host: "dashscope.aliyuncs.com",
-            model: "qwen-audio-3.1-asr-flash-message",
-            hasKey: true
-          }
-        ],
-        text: [
-          {
-            id: "cloud-foundry",
-            name: "Foundry · 东亚",
-            url: "https://livelingo-eastasia.openai.azure.com/openai/v1",
-            host: "livelingo-eastasia.openai.azure.com",
-            model: "gpt-4o-mini",
-            hasKey: true
-          },
-          {
-            id: "cloud-openai",
-            name: "OpenAI",
-            url: "https://api.openai.com/v1",
-            host: "api.openai.com",
-            model: "gpt-4.1-mini",
-            hasKey: true
-          }
-        ]
-      },
+      // One connection = one URL + one key; stages bind to (connection, model). Mirrors LocalHostStageBinding.
+      cloudConnections: [
+        {
+          id: "conn-bailian",
+          provider: "bailian",
+          name: "阿里云百炼",
+          regionId: "cn-beijing",
+          host: "dashscope.aliyuncs.com",
+          hasKey: true,
+          supports: ["speech", "cleaner", "translator"],
+          check: { state: "ok", at: "今天 10:52" },
+          models: BAILIAN_MODELS.map(m => ({ ...m })),
+          totalCount: BAILIAN_TOTAL,
+          asrTotal: BAILIAN_ASR_TOTAL
+        },
+        {
+          id: "conn-foundry",
+          provider: "custom",
+          name: "Foundry · 东亚",
+          host: "livelingo-eastasia.openai.azure.com",
+          hasKey: true,
+          supports: ["cleaner", "translator"],
+          check: { state: "unchecked" },
+          models: [{ id: "gpt-4o-mini", label: "gpt-4o-mini", kind: "text", desc: "手动填写的部署名称", manual: true }]
+        },
+        {
+          id: "conn-openai",
+          provider: "custom",
+          name: "OpenAI",
+          host: "api.openai.com",
+          hasKey: true,
+          supports: ["cleaner", "translator"],
+          check: { state: "auth", at: "昨天 21:08" },
+          models: [{ id: "gpt-4.1-mini", label: "gpt-4.1-mini", kind: "text", desc: "手动填写的模型名", manual: true }]
+        }
+      ],
       legacyModels: { count: 1, sizeGb: 1.4 }
     },
     about: {
@@ -364,16 +399,56 @@
         hostName: host?.name ?? "本机宿主"
       };
     }
-    const list = stage === "speech" ? state.models.cloudEndpoints.speech : state.models.cloudEndpoints.text;
-    const ep = list.find(e => e.id === sel.id) ?? list[0];
+    const conn = state.models.cloudConnections.find(c => c.id === sel.id);
     return {
-      name: ep?.model ?? "云端模型",
-      fullName: `${ep?.name ?? "云端"} · ${ep?.model ?? ""}`,
+      name: sel.model ?? "云端模型",
+      fullName: `${conn?.name ?? "云端"} · ${sel.model ?? ""}`,
       source: "cloud",
-      sourceLabel: `云端 · ${ep?.name ?? ""}`,
+      sourceLabel: `云端 · ${conn?.name ?? ""}`,
       ramGb: 0,
-      endpoint: ep
+      connection: conn
     };
+  }
+
+  const STAGE_LABEL = { speech: "语音识别", cleaner: "整理与润色", translator: "翻译" };
+  const connectionsFor = stage => state.models.cloudConnections.filter(c => c.supports.includes(stage));
+  const modelsFor = (conn, stage) => conn.models.filter(m => m.kind === (stage === "speech" ? "asr" : "text"));
+  const regionById = id => BAILIAN_REGIONS.find(r => r.id === id) ?? BAILIAN_REGIONS[0];
+  /* Prices come from the list API as plain numbers per unit. Mainland (Beijing) region bills in CNY; other regions show the
+     bare number because the API gives no currency. */
+  function fmtPrice(conn, price) {
+    const cny = conn.regionId === "cn-beijing";
+    const money = n => (cny ? "¥" : "") + n;
+    const note = cny ? "" : "（币种以控制台为准）";
+    if (price.perSec != null) return `${money(price.perSec)}/秒 ≈ ${money((price.perSec * 3600).toFixed(2))}/小时${note}`;
+    return `输入 ${money(price.in)} · 输出 ${money(price.out)} / 百万 tokens${note}`;
+  }
+  const clockNow = () => { const d = new Date(); return `今天 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+
+  /* Connection check results shown on the connection card and in the form. The probe only proves the key/region work;
+     it never proves a given model is enabled or has quota (that surfaces on first call). */
+  const CHECK_META = {
+    ok: { cls: "ok", label: "已验证" },
+    auth: { cls: "bad", label: "密钥无效" },
+    region: { cls: "bad", label: "地域不匹配" },
+    network: { cls: "warn", label: "无法连接" },
+    unchecked: { cls: "", label: "未检测" },
+    checking: { cls: "info", label: "检测中…" }
+  };
+  const CHECK_HINT = {
+    auth: "服务端返回 401：密钥无效或已被撤销。请到服务商控制台重新复制密钥，点「编辑」更新。",
+    region: "服务端返回 401：密钥与所选地域不匹配（密钥只在签发地域有效），也可能是密钥本身无效。可换一个地域重新检测。",
+    network: "无法连接到该主机。请检查网络或代理后重试；密钥不会因此被删除。",
+    unchecked: "自定义端点无法自动列出模型，使用你填写的模型名；点「重新检测」可验证连接。"
+  };
+
+  /* Prototype-only fake probe. Real behaviour: GET the provider's model-list endpoint with the key (no user text sent).
+     Demo: key containing "bad" -> 401, "offline" -> network, "intl" while region is Beijing -> region mismatch. */
+  function simulateProbe(provider, key, regionId) {
+    if (/offline/i.test(key)) return { state: "network" };
+    if (/bad/i.test(key)) return { state: "auth" };
+    if (provider === "bailian" && /intl/i.test(key) && regionId === "cn-beijing") return { state: "region" };
+    return { state: "ok" };
   }
 
   function computeResidencyGb() {
@@ -502,7 +577,7 @@
     { sec: "models", target: "models-hw-card", title: "硬件内存预算与隐私状态", kw: "内存 gpu metal 预算 隐私 离线 云端" },
     { sec: "models", target: "models-pipeline", title: "语音识别 / 整理 / 翻译模型切换", kw: "qwen asr index translate hy-mt2 35b 9b 4b 2b" },
     { sec: "models", target: "models-source-bar", title: "本机共享宿主（LM Studio / Ollama / Bionic）", kw: "lm studio ollama bionic 宿主 端口 回环" },
-    { sec: "models", target: "models-source-bar", title: "云端端点与 API 密钥", kw: "云端 cloud api key foundry openai 阿里云 百炼" },
+    { sec: "models", target: "models-source-bar", title: "云端服务、API 密钥与可用模型", kw: "云端 cloud api key foundry openai 阿里云 百炼 检测连接 模型列表 推荐 额度 地域" },
     { sec: "models", target: "models-pipeline", title: "本地存储占用与清理", kw: "存储 磁盘 删除 释放 空间 旧版本" },
     { sec: "about", target: "row-update", title: "软件更新与诊断信息", kw: "更新 版本 诊断 排查 about" }
   ];
@@ -1167,7 +1242,7 @@
     const localList = m.localCatalog[stage];
     const compatibleLocals = localList.filter(x => x.fit !== "unsupported");
     const unsupportedLocals = localList.filter(x => x.fit === "unsupported");
-    const cloudList = stage === "speech" ? m.cloudEndpoints.speech : m.cloudEndpoints.text;
+    const cloudList = connectionsFor(stage);
     const runningHostCount = m.localHosts.filter(h => h.status === "running").length;
 
     const stageCopy = {
@@ -1199,7 +1274,7 @@
     } else if (currentSourceTab === "host") {
       sourceBodyHtml = renderLocalHostsPanel(stage);
     } else {
-      sourceBodyHtml = renderCloudPanel(stage, cloudList);
+      sourceBodyHtml = renderCloudPanel(stage);
     }
 
     const speechNativeNotice = stage === "cleaner" && m.active.speech.source === "cloud"
@@ -1351,53 +1426,101 @@
     `;
   }
 
-  function renderCloudPanel(stage, cloudList) {
+  function renderCloudModelCard(stage, conn, m) {
     const sel = state.models.active[stage];
+    const isActive = sel.source === "cloud" && sel.id === conn.id && sel.model === m.id;
+    const isRec = m.rec?.includes(stage);
+    const key = `${stage}:${conn.id}:${m.id}`;
+    return `<li class="mcard ${isActive ? "active" : "selectable"}" data-select-cloud="${!isActive ? esc(key) : ""}">
+      <div class="mcard-top">
+        <input type="radio" class="mradio" name="stage-model-${stage}" aria-label="${esc(conn.name)} ${esc(m.label)}" ${isActive ? "checked" : ""}>
+        <div class="mcard-body">
+          <div class="mcard-head">
+            <span class="chip mini info">云端</span>
+            <span class="mname">${esc(m.label)}</span>
+            ${isRec ? `<span class="chip mini accent">★ 推荐${m.tag ? ` · ${esc(m.tag)}` : ""}</span>` : m.tag ? `<span class="chip mini">${esc(m.tag)}</span>` : ""}
+            ${m.snapshot ? `<span class="chip mini">快照</span>` : ""}
+            ${m.manual ? `<span class="chip mini">手动添加</span>` : ""}
+            ${m.listed === false ? `<span class="chip mini" title="服务商的模型列表未收录该模型，但本应用已适配，可以正常调用。">列表未收录</span>` : ""}
+            ${m.lastError?.kind === "quota" ? `<span class="chip mini warn" title="免费额度用尽时服务端返回 403 AllocationQuota.FreeTierOnly">${ic("alert")} 上次调用提示额度用尽 · ${esc(m.lastError.at)}</span>` : ""}
+            ${isActive ? `<span class="chip mini ok">正在使用</span>` : ""}
+          </div>
+          <p class="mcard-desc">${esc(m.desc)}</p>
+          ${m.price || m.listed === false ? `<div class="mcard-metrics">
+            ${m.price ? `<span>价格 ${esc(fmtPrice(conn, m.price))}</span>` : `<span>价格见服务商控制台</span>`}
+            ${m.ctx ? `<span>上下文 ${esc(m.ctx)}</span>` : ""}
+            ${m.published ? `<span>${esc(m.published)} 发布</span>` : ""}</div>` : ""}
+        </div>
+        <div class="mcard-actions">
+          ${isActive
+            ? `<button type="button" class="btn compact" data-back-local="${stage}">切回本机</button>`
+            : `<button type="button" class="btn compact" data-select-cloud-btn="${esc(key)}">授权并启用</button>`}
+        </div>
+      </div>
+    </li>`;
+  }
+
+  function renderConnectionBox(stage, conn) {
+    const check = conn.check;
+    const meta = CHECK_META[check.state];
+    const ok = check.state === "ok" || check.state === "unchecked";
+    const all = ok ? modelsFor(conn, stage) : [];
+    const recommended = all.filter(m => m.rec?.includes(stage));
+    const base = recommended.length > 0 ? recommended : all;
+    const shown = [...base, ...all.filter(m => m.manual && !base.includes(m))]; // models the user typed in stay visible
+    const others = all.filter(m => !shown.includes(m));
+    const isBailian = conn.provider === "bailian";
+
+    return `
+      <div class="host-box conn-box" data-conn="${esc(conn.id)}">
+        <div class="host-head">
+          <div class="host-title">
+            <b>${esc(conn.name)}</b>
+            <code class="host-addr">${esc(conn.host)}</code>
+            <span class="chip mini ${meta.cls}" ${check.state === "checking" ? `role="status"` : ""}>${meta.label}${check.at && check.state !== "checking" ? ` · ${esc(check.at)}` : ""}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <button type="button" class="btn compact outline" data-recheck-cloud="${esc(conn.id)}" ${check.state === "checking" ? "disabled" : ""}>${ic("refresh")} 重新检测</button>
+            <button type="button" class="link-btn" data-open-cloud-form="edit:${esc(conn.id)}" data-stage="${stage}">编辑</button>
+            <button type="button" class="link-btn danger" data-delete-cloud="${esc(conn.id)}">删除</button>
+          </div>
+        </div>
+        ${CHECK_HINT[check.state] ? `<div class="conn-status ${meta.cls}">${ic(check.state === "unchecked" ? "info" : "alert")}<span>${CHECK_HINT[check.state]}</span></div>` : ""}
+        ${check.state === "ok" && isBailian ? `<p class="hw-sub conn-meta">${ic("check")}<span>${stage === "speech"
+          ? `服务商共 ${conn.asrTotal} 个识别模型；本应用已适配其中 ${modelsFor(conn, stage).length} 个（含列表未收录的），其余（整段文件转写等）因协议不支持已隐藏。`
+          : `服务商共 ${conn.totalCount} 个模型，已按能力筛出 ${modelsFor(conn, stage).length} 个适用于「${STAGE_LABEL[stage]}」的（其余为图像、向量、语音合成等）。`}★ 为本阶段推荐，不会自动启用。</span></p>` : ""}        ${shown.length > 0 ? `<ul class="model-list">${shown.map(m => renderCloudModelCard(stage, conn, m)).join("")}</ul>` : ""}
+        ${others.length > 0 ? `
+          <details class="s-disclosure">
+            <summary><span>其他可用模型（${others.length}）</span><span class="s-disclosure-sub">非本阶段推荐${others.some(m => m.lastError) ? " · 含额度提示" : ""}</span></summary>
+            <div class="s-disclosure-body"><ul class="model-list">${others.map(m => renderCloudModelCard(stage, conn, m)).join("")}</ul></div>
+          </details>` : ""}
+        ${isBailian && check.state === "ok" ? `<p class="hw-sub conn-meta">${ic("info")}<span>服务商的模型列表不一定完整。没看到你已开通的模型？<button type="button" class="link-btn accent" data-add-model="${stage}:${esc(conn.id)}">手动添加模型名</button></span></p>` : ""}
+        ${isBailian ? `<p class="hw-sub conn-meta">${ic("info")}<span>剩余额度：API 密钥无法查询余额，额度用尽时会在对应模型上标出。
+          <a class="link-btn accent" href="https://bailian.console.aliyun.com/" target="_blank" rel="noopener noreferrer">在百炼控制台查看额度 ↗</a></span></p>` : ""}
+      </div>`;
+  }
+
+  function renderCloudPanel(stage) {
     const isSpeech = stage === "speech";
+    const conns = connectionsFor(stage);
     const privacyHint = isSpeech
-      ? "启用云端识别时，麦克风音频与导入录音将发送至你授权的服务端点；首次启用需弹窗确认。"
-      : "启用云端整理或翻译时，仅发送该环节的文字内容，麦克风原始音频绝不上传；首次启用需弹窗确认。";
+      ? "启用云端识别时，麦克风音频与导入录音将发送至你授权的服务；首次启用需弹窗确认。检测连接只发送密钥，不发送任何语音或文字。"
+      : "启用云端整理或翻译时，仅发送该环节的文字内容，麦克风原始音频绝不上传；首次启用需弹窗确认。检测连接只发送密钥，不发送任何文字。";
 
     return `
       <div class="s-callout warn">
         ${ic("cloud")}
         <div class="s-callout-body">${privacyHint}</div>
       </div>
-      ${cloudList.length === 0 ? `
+      ${conns.length === 0 ? `
         <div class="scard padded dashed" style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
           <div>
-            <b>尚未配置${isSpeech ? "云端语音" : "云端文本"}服务</b>
-            <p class="hw-sub">${isSpeech ? "推荐接入通义百炼 Qwen-Audio-3.1-ASR（支持流式上屏与原生润色）。" : "可接入 Microsoft Foundry 或 OpenAI 兼容端点，零本地内存占用。"}</p>
+            <b>尚未配置云端服务</b>
+            <p class="hw-sub">推荐接入阿里云百炼：填入一次密钥即可自动检测连接、列出可用模型，并为语音、整理、翻译分别标出推荐项。${isSpeech ? "" : "也可接入 Foundry 或 OpenAI 兼容端点。"}</p>
           </div>
           <button type="button" class="btn primary compact" data-open-cloud-form="add" data-stage="${stage}">添加云端服务</button>
         </div>
-      ` : `<ul class="model-list">${cloudList.map(ep => {
-        const isActive = sel.source === "cloud" && sel.id === ep.id;
-        return `<li class="mcard ${isActive ? "active" : "selectable"}" data-select-cloud="${!isActive ? `${stage}:${ep.id}` : ""}">
-          <div class="mcard-top">
-            <input type="radio" class="mradio" name="stage-model-${stage}" aria-label="${esc(ep.name)}" ${isActive ? "checked" : ""}>
-            <div class="mcard-body">
-              <div class="mcard-head">
-                <span class="chip mini info">云端</span>
-                <span class="mname">${esc(ep.name)}</span>
-                <span class="chip mini">${esc(ep.model)}</span>
-                ${isActive ? `<span class="chip mini ok">正在使用</span>` : ""}
-              </div>
-              <p class="mcard-desc">${esc(ep.host)} · ${ep.hasKey ? "API 密钥已存于系统钥匙串" : "未保存密钥"}</p>
-              <div class="mcard-metrics"><span>0 磁盘 · 0 本地内存占用</span></div>
-            </div>
-            <div class="mcard-actions">
-              ${isActive
-                ? `<button type="button" class="btn compact" data-back-local="${stage}">切回本机</button>`
-                : `<button type="button" class="btn compact" data-select-cloud-btn="${stage}:${esc(ep.id)}">授权并启用</button>`}
-              <div class="mcard-links">
-                <button type="button" class="link-btn" data-open-cloud-form="edit:${esc(ep.id)}" data-stage="${stage}">编辑</button>
-                <button type="button" class="link-btn danger" data-delete-cloud="${stage}:${esc(ep.id)}">删除</button>
-              </div>
-            </div>
-          </div>
-        </li>`;
-      }).join("")}</ul>`}
+      ` : conns.map(conn => renderConnectionBox(stage, conn)).join("")}
     `;
   }
 
@@ -1771,13 +1894,13 @@
     });
   }
 
-  function openCloudConsent(stage, endpoint) {
+  function openCloudConsent(stage, endpoint, modelId) {
     const isSpeech = stage === "speech";
-    const stageLabel = { speech: "语音识别", cleaner: "整理与润色", translator: "翻译" }[stage];
+    const stageLabel = STAGE_LABEL[stage];
     openDialog(`同意云端${stageLabel}？`, `
       <p>${isSpeech
-        ? `开启后，麦克风语音和导入的录音将发送至「<b>${esc(endpoint.name)}</b>」（<code>${esc(endpoint.host)}</code>）进行识别。`
-        : `开启后，该环节的文本内容将发送至「<b>${esc(endpoint.name)}</b>」（<code>${esc(endpoint.host)}</code>）；麦克风原始音频绝不上传。`}</p>
+        ? `开启后，麦克风语音和导入的录音将发送至「<b>${esc(endpoint.name)}</b>」（<code>${esc(endpoint.host)}</code>），由 <code>${esc(modelId)}</code> 识别。`
+        : `开启后，该环节的文本内容将发送至「<b>${esc(endpoint.name)}</b>」（<code>${esc(endpoint.host)}</code>），由 <code>${esc(modelId)}</code> 处理；麦克风原始音频绝不上传。`}</p>
       <div class="dlg-actions">
         <button type="button" class="btn" id="consent-cancel" autofocus>保持本地</button>
         <button type="button" class="btn primary" id="consent-ok">同意并启用</button>
@@ -1786,35 +1909,97 @@
       onOpen(body) {
         body.querySelector("#consent-cancel").addEventListener("click", closeDialog);
         body.querySelector("#consent-ok").addEventListener("click", () => {
-          state.models.active[stage] = { source: "cloud", id: endpoint.id };
+          state.models.active[stage] = { source: "cloud", id: endpoint.id, model: modelId };
           closeDialog();
           renderAll();
-          showToast(`${stageLabel}已切换至云端：${endpoint.name}`);
+          showToast(`${stageLabel}已切换至云端：${endpoint.name} · ${modelId}`);
         });
       }
     });
   }
 
-  function openCloudEndpointModal(stage, editId) {
-    const isSpeech = stage === "speech";
-    const list = isSpeech ? state.models.cloudEndpoints.speech : state.models.cloudEndpoints.text;
-    const existing = editId ? list.find(e => e.id === editId) : null;
+  function openCloudConnectionModal(editId) {
+    const list = state.models.cloudConnections;
+    const existing = editId ? list.find(c => c.id === editId) : null;
     const adding = !existing;
+    let provider = existing?.provider ?? "bailian";
+    let regionId = existing?.regionId ?? "cn-beijing";
+    let probe = null; // last probe result for the current key + region
+    let probeToken = 0;
 
-    openDialog(adding ? `添加${isSpeech ? "云端语音" : "云端文本"}服务` : `编辑「${existing.name}」`, `
+    const providerSeg = adding ? `
+      <div class="source-seg" role="group" aria-label="服务类型">
+        <button type="button" data-cf-provider="bailian" aria-pressed="${provider === "bailian"}">${ic("cloud")} 阿里云百炼<span class="chip mini accent">推荐</span></button>
+        <button type="button" data-cf-provider="custom" aria-pressed="${provider === "custom"}">${ic("server")} 自定义 OpenAI 兼容</button>
+      </div>` : "";
+
+    const fieldsHtml = () => provider === "bailian" ? `
+      <label>服务名称<input id="ep-name" value="${esc(existing?.name ?? "阿里云百炼")}" ${adding ? "autofocus" : ""}></label>
+      <label>地域
+        <select id="ep-region">${BAILIAN_REGIONS.map(r => `<option value="${r.id}" ${r.id === regionId ? "selected" : ""}>${esc(r.label)} · ${esc(r.host)}</option>`).join("")}</select>
+        <small>密钥只在签发它的地域有效；选错会得到 401。</small>
+      </label>
+      <label>API 密钥
+        <input id="ep-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="cf-status" placeholder="${existing?.hasKey ? "已保存在钥匙串，留空则沿用原密钥" : "sk-..."}">
+        <small>仅存入系统钥匙串，不写入配置文件。填完离开输入框会自动检测连接。<span class="demo-hint">原型演示：密钥含 bad → 无效，含 offline → 断网，含 intl（地域选北京）→ 地域不匹配，其余 → 成功。</span></small>
+      </label>` : `
+      <label>服务名称<input id="ep-name" value="${esc(existing?.name ?? "")}" placeholder="例如 Foundry · 东亚" ${adding ? "autofocus" : ""}></label>
+      <label>连接地址（Base URL）<input id="ep-url" type="url" value="${esc(existing?.url ?? "")}" placeholder="https://.../v1" autocomplete="off" spellcheck="false">
+        <small>必须使用 https（或本机回环 http）。仅用于整理与翻译。</small>
+      </label>
+      <label>模型 / 部署名称<input id="ep-model" value="${esc(existing?.models?.[0]?.id ?? "")}" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false"></label>
+      <label>API 密钥
+        <input id="ep-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="cf-status" placeholder="${existing?.hasKey ? "已保存在钥匙串，留空则沿用原密钥" : "sk-..."}">
+        <small>仅存入系统钥匙串，不写入配置文件。<span class="demo-hint">原型演示：密钥含 bad / offline 可看到失败状态。</span></small>
+      </label>
+      <div><button type="button" class="btn compact outline" data-cf-test>${ic("refresh")} 检测连接</button></div>`;
+
+    const statusEl = () => document.getElementById("cf-status");
+    const showStatus = () => {
+      const el = statusEl();
+      if (!el) return;
+      if (!probe) { el.hidden = true; el.innerHTML = ""; return; }
+      el.hidden = false;
+      const s = probe.state;
+      el.className = `conn-status ${CHECK_META[s].cls}`;
+      if (s === "checking") { el.innerHTML = `${ic("refresh")}<span>正在检测连接…</span>`; return; }
+      if (s === "ok" && provider === "bailian") {
+        const text = BAILIAN_MODELS.filter(m => m.kind === "text").length;
+        const asr = BAILIAN_MODELS.filter(m => m.kind === "asr").length;
+        const rec = ["speech", "cleaner", "translator"].map(st => {
+          const m = BAILIAN_MODELS.find(x => x.rec?.includes(st));
+          return `<li><span>${STAGE_LABEL[st]}</span><code>${esc(m.label)}</code></li>`;
+        }).join("");
+        el.innerHTML = `${ic("check")}<div><b>连接成功</b>：服务商共 ${BAILIAN_TOTAL} 个模型；本应用可用于整理 / 翻译的有 ${text} 个、听写的有 ${asr} 个（含列表未收录的 1 个），其余已隐藏。
+          <ul class="conn-rec">${rec}</ul>
+          <small>以上仅作推荐标注，不会自动启用；启用云端处理仍需你在各阶段逐一授权。</small></div>`;
+        return;
+      }
+      if (s === "ok") { el.innerHTML = `${ic("check")}<span><b>连接成功</b>。将使用你填写的模型名（自定义端点无法自动列出模型）。</span>`; return; }
+      const others = s === "region"
+        ? `<div class="conn-retry">换个地域检测：${BAILIAN_REGIONS.filter(r => r.id !== regionId).map(r => `<button type="button" class="starter-chip" data-cf-region="${r.id}">${esc(r.label)}</button>`).join("")}</div>` : "";
+      const retry = s === "network" ? `<div class="conn-retry"><button type="button" class="starter-chip" data-cf-test>重试</button></div>` : "";
+      el.innerHTML = `${ic("alert")}<div><b>${CHECK_META[s].label}</b>：${CHECK_HINT[s]}${others}${retry}</div>`;
+    };
+
+    const runProbe = () => {
+      const key = document.getElementById("ep-key")?.value.trim() ?? "";
+      if (adding && !key) return; // nothing to check yet; save-time validation asks for the key
+      const token = ++probeToken;
+      probe = { state: "checking" };
+      showStatus();
+      setTimeout(() => {
+        if (token !== probeToken || !document.getElementById("cf-status")) return; // stale or dialog closed
+        probe = simulateProbe(provider, key, regionId);
+        showStatus();
+      }, 600);
+    };
+
+    openDialog(adding ? "添加云端服务" : `编辑「${existing.name}」`, `
       <form id="ep-modal-form" class="dlg-form" novalidate>
-        ${adding && isSpeech ? `<div class="starter-bar">
-          <span>推荐快速填入：</span>
-          <button type="button" class="starter-chip" id="fill-qwen-asr">+ 通义百炼 Qwen-Audio-3.1-ASR</button>
-        </div>` : ""}
-        <label>服务名称<input id="ep-name" value="${esc(existing?.name ?? "")}" placeholder="${isSpeech ? "例如 通义百炼 · Qwen-Audio-3.1-ASR" : "例如 Foundry · 东亚"}" autofocus></label>
-        <label>连接地址（Base URL）<input id="ep-url" type="url" value="${esc(existing?.url ?? "")}" placeholder="${isSpeech ? "https://dashscope.aliyuncs.com/api/v1" : "https://.../v1"}">
-          <small>必须使用 https（或本机回环 http）</small>
-        </label>
-        <label>模型 / 部署名称<input id="ep-model" value="${esc(existing?.model ?? "")}" placeholder="${isSpeech ? "qwen-audio-3.1-asr-flash-message" : "gpt-4o-mini"}"></label>
-        <label>API 密钥<input id="ep-key" type="password" placeholder="${existing?.hasKey ? "已保存在钥匙串，留空则沿用原密钥" : "sk-..."}">
-          <small>仅存入系统钥匙串，不写入配置文件。</small>
-        </label>
+        ${providerSeg}
+        <div id="cf-fields" class="dlg-form">${fieldsHtml()}</div>
+        <div id="cf-status" class="conn-status" role="status" aria-live="polite" hidden></div>
         <p id="ep-err" class="dlg-err" role="alert" hidden></p>
         <div class="dlg-actions">
           <button type="button" class="btn" id="ep-cancel">取消</button>
@@ -1823,50 +2008,117 @@
       </form>
     `, {
       onOpen(body) {
-        body.querySelector("#fill-qwen-asr")?.addEventListener("click", () => {
-          body.querySelector("#ep-name").value = "通义百炼 · Qwen-Audio-3.1-ASR";
-          body.querySelector("#ep-url").value = "https://dashscope.aliyuncs.com/api/v1";
-          body.querySelector("#ep-model").value = "qwen-audio-3.1-asr-flash-message";
-          body.querySelector("#ep-key").focus();
-        });
+        const form = body.querySelector("#ep-modal-form");
         body.querySelector("#ep-cancel").addEventListener("click", closeDialog);
-        body.querySelector("#ep-modal-form").addEventListener("submit", e => {
+        // Validate on blur / change, never per keystroke.
+        form.addEventListener("change", e => {
+          if (e.target.id === "ep-region") { regionId = e.target.value; runProbe(); }
+          else if (e.target.id === "ep-key") runProbe();
+        });
+        form.addEventListener("click", e => {
+          const seg = e.target.closest("[data-cf-provider]");
+          if (seg) {
+            provider = seg.dataset.cfProvider;
+            probe = null; probeToken++;
+            form.querySelectorAll("[data-cf-provider]").forEach(b => b.setAttribute("aria-pressed", String(b === seg)));
+            body.querySelector("#cf-fields").innerHTML = fieldsHtml();
+            body.querySelector("#ep-err").hidden = true;
+            showStatus();
+            return;
+          }
+          const reg = e.target.closest("[data-cf-region]");
+          if (reg) {
+            regionId = reg.dataset.cfRegion;
+            const sel = body.querySelector("#ep-region");
+            if (sel) sel.value = regionId;
+            runProbe();
+            return;
+          }
+          if (e.target.closest("[data-cf-test]")) runProbe();
+        });
+        form.addEventListener("submit", e => {
           e.preventDefault();
           const name = body.querySelector("#ep-name").value.trim();
-          const url = body.querySelector("#ep-url").value.trim();
-          const model = body.querySelector("#ep-model").value.trim();
           const key = body.querySelector("#ep-key").value.trim();
           const err = body.querySelector("#ep-err");
-          let host = "";
-          try {
-            const parsed = new URL(url);
-            if (parsed.protocol !== "https:" && parsed.protocol !== "wss:" && parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
-              throw new Error("protocol");
-            }
-            host = parsed.host;
-          } catch {
-            err.textContent = "请填写有效的 https:// 连接地址。";
-            err.hidden = false;
-            return;
-          }
-          if (!name || !model || (adding && !key)) {
-            err.textContent = "请完整填写名称、模型名与 API 密钥。";
-            err.hidden = false;
-            return;
-          }
-          if (adding) {
-            list.push({ id: `ep-${++seq}`, name, url, host, model, hasKey: true });
-            showToast(`已添加云端服务「${name}」`);
+          const fail = (msg, focusId) => { err.textContent = msg; err.hidden = false; body.querySelector(focusId)?.focus(); };
+          if (!name) return fail("请填写服务名称。", "#ep-name");
+
+          let host;
+          let models;
+          if (provider === "bailian") {
+            host = regionById(regionId).host;
           } else {
-            existing.name = name;
-            existing.url = url;
-            existing.host = host;
-            existing.model = model;
+            const url = body.querySelector("#ep-url").value.trim();
+            const model = body.querySelector("#ep-model").value.trim();
+            try {
+              const parsed = new URL(url);
+              if (parsed.protocol !== "https:" && parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") throw new Error("protocol");
+              host = parsed.host;
+            } catch {
+              return fail("请填写有效的 https:// 连接地址。", "#ep-url");
+            }
+            if (!model) return fail("请填写模型或部署名称。", "#ep-model");
+            models = [{ id: model, label: model, kind: "text", desc: "手动填写的模型名", manual: true }];
+          }
+          if (adding && !key) return fail("请填写 API 密钥。", "#ep-key");
+
+          // Saving never waits on or depends on the probe; an unverified connection is saved as such and can be re-checked.
+          const result = probe && probe.state !== "checking" ? probe : (key ? simulateProbe(provider, key, regionId) : { state: existing?.check.state ?? "unchecked" });
+          const check = result.state === "unchecked" ? { state: "unchecked" } : { state: result.state, at: clockNow() };
+          const base = provider === "bailian"
+            ? { regionId, supports: ["speech", "cleaner", "translator"], models: result.state === "ok" ? BAILIAN_MODELS.map(m => ({ ...m })) : (existing?.models ?? []), totalCount: BAILIAN_TOTAL, asrTotal: BAILIAN_ASR_TOTAL }
+            : { supports: ["cleaner", "translator"], models };
+          if (adding) {
+            list.push({ id: `conn-${++seq}`, provider, name, host, hasKey: true, check, ...base });
+            showToast(`已添加「${name}」${check.state === "ok" ? "，连接已验证" : ""}`);
+          } else {
+            Object.assign(existing, { name, host, check, ...base });
             if (key) existing.hasKey = true;
-            showToast(`已更新云端服务「${name}」`);
+            showToast(`已更新「${name}」`);
           }
           closeDialog();
           renderAll();
+        });
+      }
+    });
+  }
+
+  /* The provider's list is not authoritative (it omits some callable models), so every connection accepts a typed model id.
+     Typed ids are not verified by the list; a failing first call is reported as is. */
+  function openAddModelModal(stage, connId) {
+    const conn = state.models.cloudConnections.find(c => c.id === connId);
+    if (!conn) return;
+    const isSpeech = stage === "speech";
+    openDialog(`手动添加${isSpeech ? "识别" : "文本"}模型`, `
+      <form id="am-form" class="dlg-form" novalidate>
+        <label>模型名称（${esc(conn.name)}）
+          <input id="am-model" autocomplete="off" spellcheck="false" placeholder="${isSpeech ? "qwen-audio-3.1-asr-flash-streaming" : "例如 qwen3.8-plus"}" autofocus aria-describedby="am-help">
+          <small id="am-help">${isSpeech
+            ? "仅支持本应用已适配的识别模型系列：qwen-audio-*、fun-asr-realtime*、fun-asr-flash-8k-realtime*、paraformer-realtime*。整段文件转写类模型（如 fun-asr、*-filetrans）不支持。"
+            : "填写服务商控制台里的模型 ID。手动添加的模型不经列表验证，首次调用失败会如实提示。"}</small>
+        </label>
+        <p id="am-err" class="dlg-err" role="alert" hidden></p>
+        <div class="dlg-actions">
+          <button type="button" class="btn" id="am-cancel">取消</button>
+          <button type="submit" class="btn primary">添加</button>
+        </div>
+      </form>
+    `, {
+      onOpen(body) {
+        body.querySelector("#am-cancel").addEventListener("click", closeDialog);
+        body.querySelector("#am-form").addEventListener("submit", e => {
+          e.preventDefault();
+          const id = body.querySelector("#am-model").value.trim();
+          const err = body.querySelector("#am-err");
+          const fail = msg => { err.textContent = msg; err.hidden = false; body.querySelector("#am-model").focus(); };
+          if (!id) return fail("请填写模型名称。");
+          if (conn.models.some(m => m.id === id)) return fail("该模型已在列表中。");
+          if (isSpeech && !SPEECH_SUPPORTED.test(id)) return fail("本应用暂不支持该识别模型（协议不匹配）。请选用已适配的系列。");
+          conn.models.push({ id, label: id, kind: isSpeech ? "asr" : "text", manual: true, desc: "手动添加，未经服务商列表验证。" });
+          closeDialog();
+          renderAll();
+          showToast(`已添加模型 ${id}，请在列表中授权启用`);
         });
       }
     });
@@ -2238,15 +2490,34 @@
       const cloudFormBtn = target.closest("[data-open-cloud-form]");
       if (cloudFormBtn) {
         const mode = cloudFormBtn.dataset.openCloudForm;
-        const st = cloudFormBtn.dataset.stage;
-        openCloudEndpointModal(st, mode.startsWith("edit:") ? mode.slice(5) : null);
+        openCloudConnectionModal(mode.startsWith("edit:") ? mode.slice(5) : null);
+        return;
+      }
+      const addModel = target.closest("[data-add-model]");
+      if (addModel) {
+        const [st, cid] = addModel.dataset.addModel.split(":");
+        openAddModelModal(st, cid);
+        return;
+      }
+      const recheck = target.closest("[data-recheck-cloud]");
+      if (recheck) {
+        const conn = state.models.cloudConnections.find(c => c.id === recheck.dataset.recheckCloud);
+        if (!conn) return;
+        const before = conn.check;
+        conn.check = { state: "checking" };
+        renderModels();
+        // Prototype: the stored key has not changed, so the result stays the same; only the timestamp moves.
+        setTimeout(() => {
+          conn.check = { state: before.state === "unchecked" ? "ok" : before.state, at: clockNow() };
+          renderAll();
+          showToast(conn.check.state === "ok" ? `「${conn.name}」连接正常` : `「${conn.name}」检测未通过：${CHECK_META[conn.check.state].label}`);
+        }, 600);
         return;
       }
       const cloudDel = target.closest("[data-delete-cloud]");
       if (cloudDel) {
-        const [st, id] = cloudDel.dataset.deleteCloud.split(":");
-        const list = st === "speech" ? state.models.cloudEndpoints.speech : state.models.cloudEndpoints.text;
-        const ep = list.find(e => e.id === id);
+        const id = cloudDel.dataset.deleteCloud;
+        const ep = state.models.cloudConnections.find(c => c.id === id);
         if (!ep) return;
         openDialog(`删除「${ep.name}」？`, `
           <p>同时移除钥匙串中的 API 密钥；正在使用该端点的阶段将自动切回本机模型。</p>
@@ -2258,8 +2529,7 @@
           onOpen(body) {
             body.querySelector("#ep-keep").addEventListener("click", closeDialog);
             body.querySelector("#ep-del-ok").addEventListener("click", () => {
-              const targetKey = st === "speech" ? "speech" : "text";
-              state.models.cloudEndpoints[targetKey] = list.filter(x => x.id !== id);
+              state.models.cloudConnections = state.models.cloudConnections.filter(x => x.id !== id);
               for (const s of ["speech", "cleaner", "translator"]) {
                 if (state.models.active[s].source === "cloud" && state.models.active[s].id === id) {
                   state.models.active[s] = { source: "local", id: state.models.localCatalog[s][0].id };
@@ -2277,10 +2547,9 @@
       if (cloudSelect) {
         const raw = cloudSelect.dataset.selectCloudBtn || cloudSelect.dataset.selectCloud;
         if (raw) {
-          const [st, id] = raw.split(":");
-          const list = st === "speech" ? state.models.cloudEndpoints.speech : state.models.cloudEndpoints.text;
-          const ep = list.find(x => x.id === id);
-          if (ep) openCloudConsent(st, ep);
+          const [st, id, modelId] = raw.split(":");
+          const ep = state.models.cloudConnections.find(x => x.id === id);
+          if (ep) openCloudConsent(st, ep, modelId);
           return;
         }
       }

@@ -103,7 +103,7 @@ public sealed class SettingsWebSessionTests
         await Wait.Until(() => rig.F.Vm.Endpoints[0].HasKey);
         rig.Host.Posted.Clear();
 
-        rig.Host.FromPage("""{"v":1,"name":"selectCloudModel","step":"translate","endpointId":"main"}""");
+        rig.Host.FromPage("""{"v":1,"name":"selectCloudModel","step":"translate","endpointId":"main","model":"m"}""");
         rig.Time.Advance(WebBridge.Frame);
         var consent = rig.Last.GetProperty("data").GetProperty("models").GetProperty("consent");
         Assert.Equal("translate", consent.GetProperty("step").GetString());
